@@ -2,7 +2,7 @@
   "name": "mio-language-support",
   "displayName": "Mio — Programming Language Tools",
   "description": "Mio programming language support: syntax highlighting, snippets, compiler diagnostics, and CLI integration.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "publisher": "exmikupro",
   "license": "MIT",
   "engines": {

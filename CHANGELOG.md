@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+
+- Add custom file icon theme (`Mio Icons`) and language icons for `.mio`, `*_test.mio` (`mio-test`), and `.mochi` files.
+- Register `mio-test` (`*_test.mio`) across LSP, syntax highlighting, snippets, formatting, completion, commands, and diagnostics.
+- Update the extension icon (`icon.png`) and add the Mio Language Support banner to `README.md` and `README.zh-CN.md`.
+- Format LSP `documentSymbol` outlines in Scala style and refine indentation rules.
+
 ## 0.3.1
 
 - Add context-aware native snippets for `moshi`, `aida`, `chant`, `len`, and numeric conversions.
