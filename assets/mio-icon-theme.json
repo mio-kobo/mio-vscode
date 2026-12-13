@@ -1,0 +1,26 @@
+{
+  "iconDefinitions": {
+    "_mio": {
+      "iconPath": "./mio-file.png"
+    },
+    "_mochi": {
+      "iconPath": "./mochi-file.png"
+    },
+    "_mio_test": {
+      "iconPath": "./test-file.png"
+    }
+  },
+  "fileExtensions": {
+    "mio": "_mio",
+    "mochi": "_mochi",
+    "test.mio": "_mio_test"
+  },
+  "fileNames": {
+    "test.mio": "_mio_test"
+  },
+  "languageIds": {
+    "mio": "_mio",
+    "mio-test": "_mio_test",
+    "mochi": "_mochi"
+  }
+}

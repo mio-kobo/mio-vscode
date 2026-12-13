@@ -255,7 +255,7 @@ export class MioCommands {
       void vscode.window.showWarningMessage('Open a .mio file first.');
       return undefined;
     }
-    if (editor.document.languageId !== 'mio') {
+    if (editor.document.languageId !== 'mio' && editor.document.languageId !== 'mio-test') {
       void vscode.window.showWarningMessage(
         'The active editor is not a Mio file.',
       );

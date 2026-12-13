@@ -99,7 +99,9 @@ export async function activate(
 
   const activeMio = (): vscode.TextDocument | undefined => {
     const document = vscode.window.activeTextEditor?.document;
-    return document?.languageId === 'mio' ? document : undefined;
+    return document && (document.languageId === 'mio' || document.languageId === 'mio-test')
+      ? document
+      : undefined;
   };
   const runEditorCommand = async (command: string): Promise<void> => {
     if (activeMio()) { await vscode.commands.executeCommand(command); }
@@ -146,14 +148,15 @@ export async function activate(
     ),
   ];
 
+  const mioSelector: vscode.DocumentSelector = [{ language: 'mio' }, { language: 'mio-test' }];
   const completion = new MioCompletionProvider();
-  const editing = [vscode.languages.registerDocumentFormattingEditProvider({ language: 'mio' }, formatter),
-    completion, vscode.languages.registerCompletionItemProvider({ language: 'mio' }, completion, '"', '/'),
-    vscode.languages.registerOnTypeFormattingEditProvider({ language: 'mio' }, new MioSemicolonProvider(), '\n')];
+  const editing = [vscode.languages.registerDocumentFormattingEditProvider(mioSelector, formatter),
+    completion, vscode.languages.registerCompletionItemProvider(mioSelector, completion, '"', '/'),
+    vscode.languages.registerOnTypeFormattingEditProvider(mioSelector, new MioSemicolonProvider(), '\n')];
   const changeListener = vscode.workspace.onDidChangeTextDocument(event => { if (event.contentChanges.length) { diagnostics.onDidChange(event.document); } });
 
   const folding = vscode.languages.registerFoldingRangeProvider(
-    { language: 'mio' },
+    mioSelector,
     new MioFoldingRangeProvider(),
   );
   const saveListener = vscode.workspace.onDidSaveTextDocument((document) => {

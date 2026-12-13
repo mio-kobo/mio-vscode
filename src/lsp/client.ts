@@ -1,6 +1,7 @@
 import { timedAsync } from '../editor/performance';
 import { MioPushDiagnostics } from '../diagnostics/pushDiagnostics';
 import { completionContext } from '../editor/completionContext';
+import { formatDocumentSymbols } from './outlineFormatter';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {
@@ -142,6 +143,8 @@ export class MioLanguageClient implements MioLanguageClientHost {
         documentSelector: [
           { scheme: 'file', language: 'mio' },
           { scheme: 'untitled', language: 'mio' },
+          { scheme: 'file', language: 'mio-test' },
+          { scheme: 'untitled', language: 'mio-test' },
         ],
         outputChannel: this.outputChannel,
         synchronize: { fileEvents: this.sourceWatcher },
@@ -173,6 +176,17 @@ export class MioLanguageClient implements MioLanguageClientHost {
             if (Array.isArray(result)) { return result.filter(filter); }
             result.items = result.items.filter(filter);
             return result;
+          },
+          provideDocumentSymbols: async (document, token, next) => {
+            if (document.isClosed || token.isCancellationRequested) {
+              return [];
+            }
+            const version = document.version;
+            const result = await timedAsync('lspDocumentSymbolRoundTrip', async () => next(document, token));
+            if (!result || document.isClosed || document.version !== version || token.isCancellationRequested) {
+              return [];
+            }
+            return formatDocumentSymbols(result) ?? [];
           },
         },
         initializationOptions: {

@@ -40,6 +40,7 @@
   "main": "./out/extension.js",
   "activationEvents": [
     "onLanguage:mio",
+    "onLanguage:mio-test",
     "onLanguage:mio-graph",
     "workspaceContains:**/*_test.mio",
     "onCommand:mio.checkCurrentFile",
@@ -53,7 +54,8 @@
   "contributes": {
     "configurationDefaults": {
       "cSpell.enabledFileTypes": {
-        "mio": false
+        "mio": false,
+        "mio-test": false
       }
     },
     "languages": [
@@ -68,8 +70,23 @@
         ],
         "configuration": "./language-configuration.json",
         "icon": {
-          "light": "./assets/mio.svg",
-          "dark": "./assets/mio.svg"
+          "light": "./assets/mio-file.png",
+          "dark": "./assets/mio-file.png"
+        }
+      },
+      {
+        "id": "mio-test",
+        "aliases": [
+          "Mio Test",
+          "mio-test"
+        ],
+        "filenamePatterns": [
+          "*_test.mio"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./assets/test-file.png",
+          "dark": "./assets/test-file.png"
         }
       },
       {
@@ -81,6 +98,27 @@
         "extensions": [
           ".miog"
         ]
+      },
+      {
+        "id": "mochi",
+        "aliases": [
+          "Mochi",
+          "mochi"
+        ],
+        "extensions": [
+          ".mochi"
+        ],
+        "icon": {
+          "light": "./assets/mochi-file.png",
+          "dark": "./assets/mochi-file.png"
+        }
+      }
+    ],
+    "iconThemes": [
+      {
+        "id": "mio-icons",
+        "label": "Mio Icons",
+        "path": "./assets/mio-icon-theme.json"
       }
     ],
     "grammars": [
@@ -88,11 +126,20 @@
         "language": "mio",
         "scopeName": "source.mio",
         "path": "./syntaxes/mio.tmLanguage.json"
+      },
+      {
+        "language": "mio-test",
+        "scopeName": "source.mio",
+        "path": "./syntaxes/mio.tmLanguage.json"
       }
     ],
     "snippets": [
       {
         "language": "mio",
+        "path": "./snippets/mio.json"
+      },
+      {
+        "language": "mio-test",
         "path": "./snippets/mio.json"
       }
     ],
@@ -191,19 +238,19 @@
         "command": "mio.checkCurrentFile",
         "title": "%mio.command.check.title%",
         "category": "Mio",
-        "enablement": "editorLangId == mio"
+        "enablement": "(editorLangId == mio || editorLangId == mio-test)"
       },
       {
         "command": "mio.runCurrentFile",
         "title": "%mio.command.run.title%",
         "category": "Mio",
-        "enablement": "editorLangId == mio"
+        "enablement": "(editorLangId == mio || editorLangId == mio-test)"
       },
       {
         "command": "mio.buildCurrentFile",
         "title": "%mio.command.build.title%",
         "category": "Mio",
-        "enablement": "editorLangId == mio"
+        "enablement": "(editorLangId == mio || editorLangId == mio-test)"
       },
       {
         "command": "mio.showCompilerVersion",
@@ -230,34 +277,34 @@
         "command": "mio.formatDocument",
         "title": "%mio.command.formatDocument.title%",
         "category": "Mio",
-        "enablement": "editorLangId == mio"
+        "enablement": "(editorLangId == mio || editorLangId == mio-test)"
       },
       {
         "command": "mio.organizeImports",
         "title": "%mio.command.organizeImports.title%",
         "category": "Mio",
-        "enablement": "editorLangId == mio"
+        "enablement": "(editorLangId == mio || editorLangId == mio-test)"
       },
       {
         "command": "mio.checkFormatting",
         "title": "%mio.command.checkFormatting.title%",
         "category": "Mio",
-        "enablement": "editorLangId == mio"
+        "enablement": "(editorLangId == mio || editorLangId == mio-test)"
       }
     ],
     "menus": {
       "commandPalette": [
         {
           "command": "mio.checkCurrentFile",
-          "when": "editorLangId == mio"
+          "when": "(editorLangId == mio || editorLangId == mio-test)"
         },
         {
           "command": "mio.runCurrentFile",
-          "when": "editorLangId == mio"
+          "when": "(editorLangId == mio || editorLangId == mio-test)"
         },
         {
           "command": "mio.buildCurrentFile",
-          "when": "editorLangId == mio"
+          "when": "(editorLangId == mio || editorLangId == mio-test)"
         },
         {
           "command": "mio.showCompilerVersion"
@@ -274,31 +321,31 @@
         },
         {
           "command": "mio.formatDocument",
-          "when": "editorLangId == mio"
+          "when": "(editorLangId == mio || editorLangId == mio-test)"
         },
         {
           "command": "mio.organizeImports",
-          "when": "editorLangId == mio"
+          "when": "(editorLangId == mio || editorLangId == mio-test)"
         },
         {
           "command": "mio.checkFormatting",
-          "when": "editorLangId == mio"
+          "when": "(editorLangId == mio || editorLangId == mio-test)"
         }
       ],
       "editor/context": [
         {
           "command": "mio.checkCurrentFile",
-          "when": "editorLangId == mio",
+          "when": "(editorLangId == mio || editorLangId == mio-test)",
           "group": "mio@1"
         },
         {
           "command": "mio.runCurrentFile",
-          "when": "editorLangId == mio",
+          "when": "(editorLangId == mio || editorLangId == mio-test)",
           "group": "mio@2"
         },
         {
           "command": "mio.buildCurrentFile",
-          "when": "editorLangId == mio",
+          "when": "(editorLangId == mio || editorLangId == mio-test)",
           "group": "mio@3"
         },
         {
@@ -313,7 +360,7 @@
         "command": "mio.organizeImports",
         "key": "shift+alt+o",
         "mac": "shift+alt+o",
-        "when": "editorLangId == mio && editorTextFocus"
+        "when": "(editorLangId == mio || editorLangId == mio-test) && editorTextFocus"
       }
     ]
   },

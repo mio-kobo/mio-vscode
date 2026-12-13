@@ -86,7 +86,7 @@
   ],
   "autoCloseBefore": ";:.,=}])> \n\t",
   "indentationRules": {
-    "increaseIndentPattern": "^(?!\\s*(?://|/\\*)).*(?:[({[]|,)\\s*(?://.*)?$",
+    "increaseIndentPattern": "^(?!\\s*(?://|/\\*)).*[({[]\\s*(?://.*)?$",
     "decreaseIndentPattern": "^(?!\\s*(?://|/\\*))\\s*(?:[}\\]\\)]|sore\\b)"
   },
   "folding": {

@@ -13,6 +13,10 @@ import { findBunkoRoot } from '../util/paths';
 
 const DEBOUNCE_MS = 350;
 
+function isMioDocument(document: vscode.TextDocument): boolean {
+  return document.languageId === 'mio' || document.languageId === 'mio-test';
+}
+
 interface Job {
   generation: number;
   tokenSource: vscode.CancellationTokenSource;
@@ -41,7 +45,7 @@ export class MioDiagnosticManager implements vscode.Disposable {
     if (!this.fallbackEnabled || !this.enabled || !this.onSave) {
       return;
     }
-    if (document.languageId !== 'mio' || document.uri.scheme !== 'file') {
+    if (!isMioDocument(document) || document.uri.scheme !== 'file') {
       return;
     }
     this.schedule(document);
@@ -61,7 +65,7 @@ export class MioDiagnosticManager implements vscode.Disposable {
   }
 
   onDidChange(document: vscode.TextDocument): void {
-    if (document.languageId !== 'mio') { return; }
+    if (!isMioDocument(document)) { return; }
     const key = document.uri.toString();
     this.clearTimer(key);
     this.cancelJob(key);
@@ -99,7 +103,7 @@ export class MioDiagnosticManager implements vscode.Disposable {
       return;
     }
     for (const document of vscode.workspace.textDocuments) {
-      if (document.languageId === 'mio' && document.uri.scheme === 'file') {
+      if (isMioDocument(document) && document.uri.scheme === 'file') {
         this.schedule(document);
       }
     }
@@ -135,7 +139,7 @@ export class MioDiagnosticManager implements vscode.Disposable {
       }
       for (const document of vscode.workspace.textDocuments) {
         if (
-          document.languageId === 'mio' &&
+          isMioDocument(document) &&
           document.uri.scheme === 'file' &&
           !document.isDirty &&
           inTabs.has(document.uri.toString())
@@ -227,7 +231,7 @@ export class MioDiagnosticManager implements vscode.Disposable {
     this.generations.set(key, generation);
     this.cancelJob(key);
 
-    if (document.languageId !== 'mio' || document.uri.scheme !== 'file') {
+    if (!isMioDocument(document) || document.uri.scheme !== 'file') {
       if (notify) {
         void vscode.window.showWarningMessage(
           'Save this file as a .mio file before running Mio check.',

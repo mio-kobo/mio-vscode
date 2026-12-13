@@ -20,8 +20,9 @@ interface PackageManifest {
     languages?: Array<{
       id?: string;
       extensions?: string[];
+      filenamePatterns?: string[];
       configuration?: string;
-      icon?: string;
+      icon?: string | { light?: string; dark?: string };
     }>;
     grammars?: Array<{
       language?: string;
@@ -165,6 +166,23 @@ suite('extension manifest', () => {
     );
     assert.ok(snippetEntry);
     assert.ok(fs.existsSync(path.join(pluginRoot, snippetEntry?.path ?? '')));
+
+    const testLanguage = manifest.contributes?.languages?.find(
+      (entry) => entry.id === 'mio-test',
+    );
+    assert.ok(testLanguage);
+    assert.deepEqual(testLanguage?.filenamePatterns, ['*_test.mio']);
+    assert.equal(testLanguage?.configuration, './language-configuration.json');
+    assert.ok(
+      manifest.contributes?.grammars?.some(
+        (entry) => entry.language === 'mio-test' && entry.scopeName === 'source.mio',
+      ),
+    );
+    assert.ok(
+      manifest.contributes?.snippets?.some(
+        (entry) => entry.language === 'mio-test' && entry.path === './snippets/mio.json',
+      ),
+    );
   });
 
   test('contributes the Mio commands and the Mio Graph command', () => {
@@ -215,13 +233,13 @@ suite('extension manifest', () => {
       command: 'mio.organizeImports',
       key: 'shift+alt+o',
       mac: 'shift+alt+o',
-      when: 'editorLangId == mio && editorTextFocus',
+      when: '(editorLangId == mio || editorLangId == mio-test) && editorTextFocus',
     }]);
   });
 
   test('disables cSpell only for Mio through overridable configuration defaults', () => {
     assert.deepEqual(manifest.contributes?.configurationDefaults, {
-      'cSpell.enabledFileTypes': { mio: false },
+      'cSpell.enabledFileTypes': { mio: false, 'mio-test': false },
     });
     assert.equal(
       'cSpell.enabledFileTypes' in
@@ -297,7 +315,8 @@ suite('extension manifest', () => {
     );
     assert.equal(increase.test('waza add(a: int64) -> int64 {'), true);
     assert.equal(increase.test('moshi (a > b) {'), true);
-    assert.equal(increase.test('kaku values = [1,'), true);
+    assert.equal(increase.test('kaku values = ['), true);
+    assert.equal(increase.test('kaku values = [1,'), false);
     assert.equal(increase.test('kaku x = 1;'), false);
     assert.equal(decrease.test('}'), true);
     assert.equal(decrease.test('sore {'), true);
