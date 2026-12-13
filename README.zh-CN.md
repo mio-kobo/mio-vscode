@@ -17,6 +17,10 @@
   <a href="https://github.com/mio-kobo/mio/releases">Releases</a>
 </p>
 
+<p align="center">
+  <img src="assets/mio-banner.png" alt="Mio Language Support — VSCode Extension" width="600" />
+</p>
+
 Mio 是一门静态强类型编程语言，使用日语罗马音关键字，以 Mochi 字节码为执行目标，并通过模块化的 **Bunko** 标准库按需导入能力。本插件为 VS Code 提供 `.mio` 与 `.miog`（Mio Graph）文件的语法高亮、智能编辑、代码片段、MioCore 语言服务器诊断与导航、代码格式化、测试浏览器（Test Explorer）以及 Mio CLI 集成。
 
 即使未安装 Mio CLI，插件也可提供语法高亮、代码片段、智能编辑与导入路径补全等基础编辑体验。当 `PATH` 中存在 `mio`（或 `mio.exe`），或配置了 `mio.executablePath` 时，编译器相关功能会自动启用。

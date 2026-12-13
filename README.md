@@ -17,6 +17,10 @@
   <a href="https://github.com/mio-kobo/mio/releases">Releases</a>
 </p>
 
+<p align="center">
+  <img src="assets/mio-banner.png" alt="Mio Language Support — VSCode Extension" width="600" />
+</p>
+
 Mio is a statically typed programming language featuring Japanese romaji keywords, a Mochi bytecode toolchain, and the modular **Bunko** standard library. This extension brings `.mio` and `.miog` (Mio Graph) support into VS Code with syntax highlighting, smart editing, snippets, MioCore LSP diagnostics and navigation, formatting, Test Explorer, and Mio CLI integration.
 
 Basic editing features—syntax highlighting, snippets, smart editing, and import path completion—work out of the box without the Mio CLI. Compiler-backed features activate automatically when `mio` (or `mio.exe`) is on `PATH`, or when `mio.executablePath` is configured.
