@@ -11,21 +11,32 @@
     },
     "_mttd": {
       "iconPath": "./mttd-file.png"
+    },
+    "_shio_log": {
+      "iconPath": "./shio-file.png"
+    },
+    "_mioi": {
+      "iconPath": "./mioi-file.png"
     }
   },
   "fileExtensions": {
     "mio": "_mio",
     "mochi": "_mochi",
     "mttd": "_mttd",
+    "shio_log": "_shio_log",
+    "mioi": "_mioi",
     "test.mio": "_mio_test"
   },
   "fileNames": {
-    "test.mio": "_mio_test"
+    "test.mio": "_mio_test",
+    ".shio_log": "_shio_log"
   },
   "languageIds": {
     "mio": "_mio",
     "mio-test": "_mio_test",
     "mochi": "_mochi",
-    "mttd": "_mttd"
+    "mttd": "_mttd",
+    "shio-log": "_shio_log",
+    "mioi": "_mioi"
   }
 }

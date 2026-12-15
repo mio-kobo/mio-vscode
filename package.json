@@ -118,6 +118,37 @@
           "light": "./assets/mttd-file.png",
           "dark": "./assets/mttd-file.png"
         }
+      },
+      {
+        "id": "shio-log",
+        "aliases": [
+          "Shio Log",
+          "shio-log"
+        ],
+        "extensions": [
+          ".shio_log"
+        ],
+        "filenames": [
+          ".shio_log"
+        ],
+        "icon": {
+          "light": "./assets/shio-file.png",
+          "dark": "./assets/shio-file.png"
+        }
+      },
+      {
+        "id": "mioi",
+        "aliases": [
+          "Mio Interface",
+          "mioi"
+        ],
+        "extensions": [
+          ".mioi"
+        ],
+        "icon": {
+          "light": "./assets/mioi-file.png",
+          "dark": "./assets/mioi-file.png"
+        }
       }
     ],
     "iconThemes": [
