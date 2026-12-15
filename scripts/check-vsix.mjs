@@ -17,6 +17,8 @@ const requiredEntries = [
   'extension/assets/mio-file.png',
   'extension/assets/mochi-file.png',
   'extension/assets/mttd-file.png',
+  'extension/assets/shio-file.png',
+  'extension/assets/mioi-file.png',
   'extension/assets/test-file.png',
   'extension/assets/mio-icon-theme.json',
   'extension/docs/images/syntax-preview-dark.png',
@@ -35,6 +37,13 @@ const requiredEntries = [
 ];
 
 const allowedNodeModules = [
+  'adm-zip/',
+  'tar/',
+  '@isaacs/fs-minipass/',
+  'chownr/',
+  'minipass/',
+  'minizlib/',
+  'yallist/',
   'vscode-languageclient/',
   'vscode-languageserver-protocol/',
   'vscode-languageserver-types/',
