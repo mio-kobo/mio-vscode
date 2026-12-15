@@ -13,6 +13,9 @@ async function command(name: string, args?: unknown): Promise<void> {
 async function open(text = ''): Promise<vscode.TextEditor> {
   const document = await vscode.workspace.openTextDocument({ language: 'mio', content: text });
   const editor = await vscode.window.showTextDocument(document);
+  if (document.eol !== vscode.EndOfLine.LF) {
+    await editor.edit(edit => edit.setEndOfLine(vscode.EndOfLine.LF));
+  }
   editor.options = { insertSpaces: true, tabSize: 4 };
   editor.selection = new vscode.Selection(document.positionAt(text.length), document.positionAt(text.length));
   await delay(100);

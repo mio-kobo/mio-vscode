@@ -17,6 +17,16 @@ async function editorCommand(command: string, args?: unknown): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, 40));
 }
 const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+function removeTempDir(directory: string): void {
+  try {
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (process.platform !== 'win32' || (code !== 'EPERM' && code !== 'EBUSY')) {
+      throw error;
+    }
+  }
+}
 async function expectDocumentText(document: vscode.TextDocument, expected: string): Promise<void> {
   const deadline = Date.now() + 2_000;
   while (document.getText() !== expected && Date.now() < deadline) { await delay(20); }
@@ -173,7 +183,7 @@ suite('Native smart editing', () => {
     } finally {
       provider.dispose();
       await config.update('completion.bunkoRoots', old, vscode.ConfigurationTarget.Global);
-      fs.rmSync(root, { recursive: true, force: true });
+      removeTempDir(root);
     }
   });
   test('on-type semicolons preserve trailing comments and decline multiple cursors', async () => {
@@ -292,7 +302,7 @@ suite('Diagnostic response lifecycle', () => {
       await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
       await config.update('languageServer.enabled', false, vscode.ConfigurationTarget.Global);
       await delay(250);
-      fs.rmSync(directory, { recursive: true, force: true });
+      removeTempDir(directory);
     }
   });
   test('retains diagnostics while a split tab for the same document is open', async () => {
@@ -343,7 +353,7 @@ suite('Diagnostic response lifecycle', () => {
     } finally {
       manager.dispose(); cli.dispose(); output.dispose();
       await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
-      fs.rmSync(directory, { recursive: true, force: true });
+      removeTempDir(directory);
     }
   });
 });
