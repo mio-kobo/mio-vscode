@@ -136,7 +136,7 @@ For projects importing `kiso/...`, the extension follows the CLI's Bunko lookup 
 | `mio.editing.smartSnippets` | `true` | Offer context-aware Mio snippets with native `Tab` navigation. |
 | `mio.editing.autoInsertParentheses` | `true` | Insert parentheses and control-flow blocks when accepting smart suggestions. |
 | `mio.editing.autoInsertSemicolon` | `false` | Conservatively insert `;` on `Enter` for complete statements (requires `editor.formatOnType`). |
-| `mio.completion.importPaths` | `true` | Complete `yobu` import paths from the Mio v2.1.2 catalog and local modules. |
+| `mio.completion.importPaths` | `true` | Complete `yobu` import paths from the Bunko v2.2.0 catalog and local modules. |
 | `mio.completion.bunkoRoots` | `[]` | Additional Bunko library roots (absolute or workspace-relative) for import completion. |
 | `mio.format.enable` | `true` | Enable Mio document formatting. |
 | `mio.format.organizeImports` | `true` | Organize `yobu` imports when formatting with Mio. |
@@ -144,6 +144,26 @@ For projects importing `kiso/...`, the extension follows the CLI's Bunko lookup 
 | `mio.format.timeout` | `10000` | Maximum time in milliseconds to wait for Mio formatting. |
 
 > `mio.languageVersion` is intentionally not exposed because the current Mio CLI has no language-version flag; the grammar and snippets target V0.5.
+
+### Run, build, and inspect traces
+
+Use the Run and Build buttons in a Mio editor or create a starter with **Mio: New Project**. The Mio status bar opens shortcuts to install or update the CLI, configure its path, restart the language server, and show output. Installation selects a verified GitHub Release for the extension host and sets the user-level executable path. Clear the setting to use the system PATH.
+
+Set `mio.run.options` or `mio.build.options` to pass native CLI options. For example, `"mio.run.options": { "record": true }` writes a uniquely named `.mttd` next to the source on Darwin ARM64. A path string sets the destination. A recorded build writes its trace when the resulting executable runs. `recordMemory` selects in-memory recording, `gcStress` enables GC stress, and `observe` is available for Darwin ARM64 builds. The `.mttd` file menu opens trace reports in the Mio output channel. The `.mochi` file menu runs or disassembles bytecode.
+
+Build settings accept `target`, `kind`, `shared`, `linker`, and `emit`. Use arrays for the repeatable `export`, `link`, `libraryPath`, `library`, `frameworkPath`, `framework`, and `rpath` flags. The Mio compiler validates platform and output combinations. `mio.test.jobs` defaults to `0`, which selects up to four parallel package jobs when the CLI supports `-j`. Set it to `1` for a sequential run. `mio.cliLanguage` overrides the VS Code display language for CLI output. When that setting is empty, an existing `MIO_LANG` takes precedence.
+
+VS Code tasks of type `mio` accept `check`, `run`, `build`, or `test` as their `command`. A task can set its own `options` object, build `output`, or test `jobs`.
+
+```json
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "Mio: Record main", "type": "mio", "command": "run", "target": "main.mio", "options": { "record": true } },
+    { "label": "Mio: Test packages", "type": "mio", "command": "test", "target": "./...", "jobs": 4 }
+  ]
+}
+```
 
 ### Recommended Workspace Snippets
 
@@ -264,6 +284,8 @@ npm run check:vsix
 
 - `npm test` runs Node unit tests (manifest, grammar scopes, diagnostics mapping, CLI resolution, process runner, LSP options) followed by VS Code Extension Host integration tests via `@vscode/test-electron`.
 - `pretest` clones and builds `cmd/mio` from the pinned core SHA in `core-source.json` into `.test-tmp/` (**Git and Go are required** to run tests; missing tools or build failures fail the suite). The packaged extension itself has no Go dependency.
+- Set `MIO_TEST_NATIVE_SEED` to an existing native Mio compiler before `npm test` to build the pinned `selfhost/cli` and run the native smoke tests. For an existing native build, set `MIO_TEST_NATIVE_CLI` for the smoke tests and `MIO_FMT_TEST_CLI` to include the native formatter and import tests in the extension host.
+- Run `MIO_BENCHMARK=local MIO_EDITING_TIMINGS=1 npm run test:integration` with a working test CLI to capture editing latency and cache metrics in `.test-tmp/benchmark-local.json`. Timing collection is in memory and opt-in.
 - See [MIGRATION.md](MIGRATION.md) for standalone repository development and publishing notes.
 
 ---
