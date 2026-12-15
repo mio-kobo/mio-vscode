@@ -18,17 +18,16 @@ export type CheckKind =
   | 'toolError'
   | 'cancelled';
 
-export interface CheckRequest {
+export type CheckRequest = {
   runner: ProcessRunner;
   executable: string;
   filePath: string;
-  documentText: string;
-  useTempPackage: boolean;
   cwd?: string | undefined;
   bunkoRoot?: string | undefined;
+  localeArgs?: readonly string[] | undefined;
   timeoutMs?: number;
   token?: CancellationLike | undefined;
-}
+} & ({ useTempPackage: true; documentText: string } | { useTempPackage: false; documentText?: string });
 
 export interface CheckResult {
   kind: CheckKind;
@@ -59,7 +58,12 @@ export async function runMioCheck(request: CheckRequest): Promise<CheckResult> {
   let checkedPath = request.filePath;
   let temporaryDirectory: string | undefined;
 
+  const cancelled = (): CheckResult => ({
+    kind: 'cancelled', payloads: [], checkedPath, pathMap, stdout: '', stderr: '',
+    exitCode: null, timedOut: false, cancelled: true,
+  });
   try {
+    if (request.token?.isCancellationRequested) { return cancelled(); }
     if (request.useTempPackage) {
       const temporary = await fs.promises.mkdtemp(
         path.join(os.tmpdir(), 'mio-check-'),
@@ -84,6 +88,7 @@ export async function runMioCheck(request: CheckRequest): Promise<CheckResult> {
       });
 
       for (const entry of entries) {
+        if (request.token?.isCancellationRequested) { return cancelled(); }
         if (
           !entry.isFile() ||
           entry.name === baseName ||
@@ -95,6 +100,7 @@ export async function runMioCheck(request: CheckRequest): Promise<CheckResult> {
         await fs.promises.copyFile(original, mapTemporary(entry.name, original));
       }
 
+      if (request.token?.isCancellationRequested) { return cancelled(); }
       checkedPath = mapTemporary(baseName, request.filePath);
       await fs.promises.writeFile(
         checkedPath,
@@ -110,10 +116,11 @@ export async function runMioCheck(request: CheckRequest): Promise<CheckResult> {
       }
     }
 
+    if (request.token?.isCancellationRequested) { return cancelled(); }
     const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const result = await request.runner.run(
       request.executable,
-      ['check', '--format=json', '--color=never', checkedPath],
+      ['check', '--format=json', '--color=never', checkedPath, ...(request.localeArgs ?? [])],
       {
         cwd: request.cwd ?? path.dirname(request.filePath),
         env:

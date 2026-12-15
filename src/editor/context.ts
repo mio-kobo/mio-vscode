@@ -3,12 +3,15 @@ export interface LexicalContext {
   code: string;
   state: 'code' | 'lineComment' | 'blockComment' | 'string';
   stringStart: number;
+  commentStart: number;
 }
 export function scan(text: string): LexicalContext {
+  if (!/["'`]|\/[/*]/u.test(text)) { return { code: text, state: 'code', stringStart: -1, commentStart: -1 }; }
   const output = text.split('');
   let state: LexicalContext['state'] = 'code';
   let quote = '';
   let stringStart = -1;
+  let commentStart = -1;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     const next = text[i + 1];
@@ -22,13 +25,17 @@ export function scan(text: string): LexicalContext {
       if (c === '\\' && next !== undefined) { output[++i] = next === '\n' ? '\n' : ' '; }
       else if (c === quote) { output[stringStart] = '0'; state = 'code'; }
     } else if (c === '/' && (next === '/' || next === '*')) {
+      if (commentStart === -1) { commentStart = i; }
       state = next === '/' ? 'lineComment' : 'blockComment';
       output[i] = output[++i] = ' ';
     } else if (c === '"' || c === "'" || c === '`') {
+      commentStart = -1;
       state = 'string'; quote = c; stringStart = i; output[i] = ' ';
+    } else if (commentStart !== -1 && !/\s/u.test(c)) {
+      commentStart = -1;
     }
   }
-  return { code: output.join(''), state, stringStart };
+  return { code: output.join(''), state, stringStart, commentStart };
 }
 export const numericTypes = ['int8', 'int16', 'int32', 'int64', 'uint8', 'uint16', 'uint32', 'float32', 'float64', 'rune'];
 export const smartNames = ['moshi', 'aida', 'chant', 'len', ...numericTypes];
@@ -39,7 +46,11 @@ export function importPrefix(text: string): { prefix: string; start: number } | 
   const lexical = scan(text);
   if (lexical.state !== 'string' || text[lexical.stringStart] !== '"') { return undefined; }
   const before = lexical.code.slice(0, lexical.stringStart);
-  if (!/(?:^|[;{}\n])\s*yobu\s+$/u.test(before)) { return undefined; }
+  const head = before.trimEnd();
+  if (head.length === before.length || !head.endsWith('yobu')) { return undefined; }
+  const leading = head.slice(0, -4);
+  const left = leading.trimEnd();
+  if (left && !/[;{}]$/u.test(left) && !leading.slice(left.length).includes('\n')) { return undefined; }
   const prefix = text.slice(lexical.stringStart + 1);
   if (/["\\\n\r]/u.test(prefix)) { return undefined; }
   return { prefix, start: lexical.stringStart + 1 };
@@ -47,15 +58,23 @@ export function importPrefix(text: string): { prefix: string; start: number } | 
 
 export function smartCandidates(beforeWord: string, prefix: string, after: string, options: EditingOptions): SmartCandidate[] {
   if (!options.smartSnippets || !prefix || /[\p{L}\p{N}_]/u.test(after[0] ?? '')) { return []; }
+  const matches = smartNames.filter(name => name.startsWith(prefix));
+  if (!matches.length || /[\p{L}\p{N}_.]$/u.test(beforeWord)) { return []; }
   const lex = scan(beforeWord);
-  if (lex.state !== 'code' || /[\p{L}\p{N}_.]$/u.test(beforeWord)) { return []; }
+  if (lex.state !== 'code') { return []; }
   const code = lex.code;
   const line = code.slice(code.lastIndexOf('\n') + 1);
-  const typeArgument = /[\p{L}\p{N}_.]\[\s*[\p{L}\p{N}_, \n\[\]]*$/u.test(code);
-  const expression = !typeArgument && !/\bwaza\b[^{};]*$/u.test(code) && /(?:=(?!=)|\bkaesu|[+(,\-*/%!?]|&&|\|\|)\s*$/u.test(code);
-  const statement = /(?:^|[;{}\n])\s*$/u.test(code);
+  const boundary = Math.max(code.lastIndexOf(';'), code.lastIndexOf('{'), code.lastIndexOf('}'));
+  const tail = code.slice(boundary + 1);
+  // Bail out of snippets in unusually long unfinished statements. Retain
+  // full-prefix lexical state so a clipped string or comment cannot suggest code.
+  if (tail.length > 4096) { return []; }
+  const trimmed = tail.trimEnd();
+  const typeArgument = /[\p{L}\p{N}_.]\[\s*[\p{L}\p{N}_, \n\[\]]*$/u.test(tail);
+  const expression = !typeArgument && !/\bwaza\b/u.test(tail) && /(?:=|\bkaesu|[+(,\-*/%!?]|&&|\|\|)$/u.test(trimmed);
+  const statement = !trimmed || tail.slice(trimmed.length).includes('\n');
   const items: SmartCandidate[] = [];
-  for (const label of smartNames.filter(name => name.startsWith(prefix))) {
+  for (const label of matches) {
     let insert = label;
     const emptyTail = /^\s*(?:\/\/.*)?$/u.test(after);
     if (options.autoInsertParentheses && !/^\s*[({]/u.test(after)) {
@@ -126,12 +145,11 @@ export function semicolonOffset(text: string): number | undefined {
   const call = /^[\p{L}_][\p{L}\p{N}_.]*\s*\(/u.test(trimmed);
   if (!(imported || (declaration && completeExpression(declaration[1])) ||
     (returned && (!returned[1] || completeExpression(returned[1]))) || (call && completeExpression(trimmed)))) { return undefined; }
-  // Closed string masks are padded; find literal end using original source, not the mask.
-  // Find a trailing comment outside literals by scanning prefixes at the comment delimiter.
-  for (let i = start; i < text.length - 1; i++) {
-    if (text[i] === '/' && ['/', '*'].includes(text[i + 1]) && scan(text.slice(0, i)).state === 'code') {
-      return text.slice(0, i).trimEnd().length;
-    }
+  // A masked suffix may also contain a closed literal. Only trim a real
+  // comment and retain the full literal (including its closing quote).
+  const comment = lexical.commentStart;
+  if (comment >= start && !lexical.code.slice(comment).trim()) {
+    return text.slice(0, comment).trimEnd().length;
   }
   return text.trimEnd().length;
 }

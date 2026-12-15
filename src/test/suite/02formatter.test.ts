@@ -188,6 +188,46 @@ function nativeFormatterSuite(executable: string): void {
       }
     });
 
+    test('Mio task provider exposes a shell-free test task', async () => {
+      const tasks = await vscode.tasks.fetchTasks({ type: 'mio' });
+      const task = tasks.find(candidate => candidate.definition.command === 'test');
+      assert.ok(task);
+      assert.ok(task.execution instanceof vscode.CustomExecution);
+      const finished = new Promise<void>(resolve => {
+        const subscription = vscode.tasks.onDidEndTask(event => {
+          if (event.execution.task.definition.type === 'mio') {
+            subscription.dispose();
+            resolve();
+          }
+        });
+      });
+      await vscode.tasks.executeTask(task);
+      await finished;
+    });
+
+    test('syntax Quick Fix inserts the missing terminator from a native diagnostic', async () => {
+      await ensureLanguageServer();
+      await settings.update('diagnostics.enabled', true, target);
+      try {
+        await open('missing-terminator', 'chant(42)\n');
+        const deadline = Date.now() + 5_000;
+        let diagnostic: vscode.Diagnostic | undefined;
+        while (!diagnostic && Date.now() < deadline) {
+          diagnostic = vscode.languages.getDiagnostics(document.uri).find(issue => issue.source === 'mio');
+          if (!diagnostic) { await new Promise(resolve => setTimeout(resolve, 50)); }
+        }
+        assert.ok(diagnostic);
+        const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>('vscode.executeCodeActionProvider',
+          document.uri, diagnostic.range, 'quickfix');
+        const action = actions.find(candidate => candidate.edit && candidate.kind?.value === 'quickfix');
+        assert.ok(action?.edit, JSON.stringify({ diagnostic, actions }));
+        assert.ok(await vscode.workspace.applyEdit(action.edit));
+        assert.equal(document.getText(), 'chant(42);\n');
+      } finally {
+        await settings.update('diagnostics.enabled', false, target);
+      }
+    });
+
     test('completion applies the member and its additional yobu edit', async () => {
       await ensureLanguageServer();
       const text = 'waza main() -> unit {\n    os.monotonic_m\n}\n';

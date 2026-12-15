@@ -46,7 +46,7 @@ async function main(): Promise<void> {
     extensionDevelopmentPath,
     'test-fixtures/workspace',
   );
-  const cliPath = path.join(
+  const cliPath = process.env.MIO_TEST_CLI ?? path.join(
     extensionDevelopmentPath,
     '.test-tmp',
     process.platform === 'win32' ? 'mio.exe' : 'mio',
@@ -70,8 +70,9 @@ async function main(): Promise<void> {
       MIO_BENCHMARK: process.env.MIO_BENCHMARK ?? '',
       MIO_RELEASE_TESTS: process.env.MIO_RELEASE_TESTS ?? '',
       MIO_TEST_CLI: cliPath,
+      MIO_FMT_TEST_CLI: process.env.MIO_FMT_TEST_CLI ?? '',
       MIO_TEST_PLUGIN_ROOT: extensionDevelopmentPath,
-      MIO_TEST_REPO_ROOT: path.resolve(extensionDevelopmentPath, '.mio-core'),
+      MIO_TEST_REPO_ROOT: process.env.MIO_TEST_REPO_ROOT ?? path.resolve(extensionDevelopmentPath, '.mio-core'),
     },
   };
 

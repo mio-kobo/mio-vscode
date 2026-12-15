@@ -1,6 +1,8 @@
-import * as fs from 'node:fs';
+import { constants } from 'node:fs';
+import { access, stat } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { t } from '../i18n';
 
 export type CliResolution =
   | {
@@ -23,21 +25,21 @@ export interface CliResolveOptions {
   envPath?: string | undefined;
   platform?: NodeJS.Platform;
   homeDir?: string;
-  fileExists?: (value: string) => boolean;
-  isExecutable?: (value: string) => boolean;
+  fileExists?: (value: string) => boolean | Promise<boolean>;
+  isExecutable?: (value: string) => boolean | Promise<boolean>;
 }
 
-function defaultFileExists(value: string): boolean {
+async function defaultFileExists(value: string): Promise<boolean> {
   try {
-    return fs.statSync(value).isFile();
+    return (await stat(value)).isFile();
   } catch {
     return false;
   }
 }
 
-function defaultIsExecutable(value: string): boolean {
+async function defaultIsExecutable(value: string): Promise<boolean> {
   try {
-    fs.accessSync(value, fs.constants.X_OK);
+    await access(value, constants.X_OK);
     return true;
   } catch {
     return false;
@@ -71,9 +73,9 @@ function normalizeConfiguredPath(value: string, homeDir: string): string {
 }
 
 // 解析 Mio CLI。显式配置优先，其次只搜索系统 PATH，不执行项目内同名文件。
-export function resolveMioExecutable(
+export async function resolveMioExecutable(
   options: CliResolveOptions = {},
-): CliResolution {
+): Promise<CliResolution> {
   const platform = options.platform ?? process.platform;
   const homeDir = options.homeDir ?? os.homedir();
   const fileExists = options.fileExists ?? defaultFileExists;
@@ -84,27 +86,25 @@ export function resolveMioExecutable(
     homeDir,
   );
   if (configured !== '') {
-    if (!fileExists(configured)) {
+    if (!await fileExists(configured)) {
       return {
         kind: 'invalid',
         executable: configured,
-        message: `Configured Mio CLI does not exist: ${configured}. Update mio.executablePath.`,
+        message: t('cli.configuredNotExist', { path: configured }),
       };
     }
     if (platform === 'win32' && /\.(cmd|bat)$/i.test(configured)) {
       return {
         kind: 'invalid',
         executable: configured,
-        message:
-          'Mio — Programming Language Tools only launches native executables. ' +
-          'Configure the underlying mio.exe instead of a .cmd or .bat launcher.',
+        message: t('cli.windowsBatchNotSupported'),
       };
     }
-    if (platform !== 'win32' && !isExecutable(configured)) {
+    if (platform !== 'win32' && !await isExecutable(configured)) {
       return {
         kind: 'invalid',
         executable: configured,
-        message: `Mio CLI is not executable: ${configured}. Run chmod +x or update mio.executablePath.`,
+        message: t('cli.configuredNotExecutable', { path: configured }),
       };
     }
     return { kind: 'found', executable: configured, source: 'configured' };
@@ -116,16 +116,16 @@ export function resolveMioExecutable(
   const directories = pathValue
     .split(path.delimiter)
     .map((entry) => entry.trim())
-    .filter((entry) => entry !== '');
+    .filter((entry) => path.isAbsolute(entry));
 
   let permissionProblem: string | undefined;
   for (const directory of directories) {
     for (const name of executableNames) {
       const candidate = path.join(directory, name);
-      if (!fileExists(candidate)) {
+      if (!await fileExists(candidate)) {
         continue;
       }
-      if (platform !== 'win32' && !isExecutable(candidate)) {
+      if (platform !== 'win32' && !await isExecutable(candidate)) {
         permissionProblem ??= candidate;
         continue;
       }
@@ -137,14 +137,12 @@ export function resolveMioExecutable(
     return {
       kind: 'invalid',
       executable: permissionProblem,
-      message: `Mio CLI was found but is not executable: ${permissionProblem}.`,
+      message: t('cli.pathNotExecutable', { path: permissionProblem }),
     };
   }
 
   return {
     kind: 'notFound',
-    message:
-      'Mio CLI was not found. Install Mio, add mio/mio.exe to PATH, ' +
-      'or set mio.executablePath in Settings.',
+    message: t('cli.notFound'),
   };
 }

@@ -1,7 +1,27 @@
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { MIO_KEYWORDS } from '../../graph/model/identifiers';
+const MIO_KEYWORDS: readonly string[] = [
+  'aida',
+  'awase',
+  'baai',
+  'hai',
+  'iie',
+  'kaesu',
+  'kaku',
+  'kata',
+  'koukai',
+  'moshi',
+  'mu',
+  'nukeru',
+  'sentaku',
+  'sore',
+  'teisu',
+  'tsuzuku',
+  'waza',
+  'yobu',
+  'yuzuru',
+];
 
 const root = path.resolve(__dirname, '../../..');
 

@@ -13,6 +13,8 @@ export interface ProcessRunOptions {
   token?: CancellationLike | undefined;
   maxOutputBytes?: number;
   input?: string;
+  onOutput?(stream: 'stdout' | 'stderr', chunk: Buffer): void;
+  onStdin?(write: (text: string) => void): void;
 }
 
 export interface ProcessRunResult {
@@ -53,25 +55,19 @@ export class ProcessRunner {
     args: readonly string[],
     options: ProcessRunOptions = {},
   ): Promise<ProcessRunResult> {
+    if (options.token?.isCancellationRequested) {
+      return Promise.resolve({
+        code: null, signal: null, stdout: '', stderr: '', timedOut: false, cancelled: true, truncated: false,
+      });
+    }
     return new Promise<ProcessRunResult>((resolve, reject) => {
       let child: ChildProcess;
       try {
-        child = spawn(executable, [...args], {
-          cwd: options.cwd,
-          env: options.env === undefined ? process.env : { ...process.env, ...options.env },
-          shell: false,
-          windowsHide: true,
-          // POSIX: make the child a process-group leader so terminate() can
-          // signal descendants too. The child is still awaited (not unref'd).
-          detached: USE_PROCESS_GROUPS,
-          stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-        });
+        child = this.spawnChild(executable, args, options, options.input !== undefined || !!options.onStdin);
       } catch (error) {
         reject(this.startError(executable, error));
         return;
       }
-
-      this.running.add(child);
 
       const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
       const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
@@ -101,9 +97,11 @@ export class ProcessRunner {
       };
 
       const onStdout = (chunk: Buffer): void => {
+        options.onOutput?.('stdout', chunk);
         stdoutBytes = collect(chunk, stdoutChunks, stdoutBytes);
       };
       const onStderr = (chunk: Buffer): void => {
+        options.onOutput?.('stderr', chunk);
         stderrBytes = collect(chunk, stderrChunks, stderrBytes);
       };
 
@@ -133,9 +131,9 @@ export class ProcessRunner {
           clearTimeout(settleTimer);
         }
         cancellation?.dispose();
+        this.running.delete(child);
         child.stdout?.off('data', onStdout);
         child.stderr?.off('data', onStderr);
-        this.running.delete(child);
       };
 
       const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
@@ -206,10 +204,68 @@ export class ProcessRunner {
       if (options.token?.isCancellationRequested) {
         cancelled = true;
         this.terminate(child);
+      } else if (options.onStdin) {
+        options.onStdin(text => { if (!settled && !this.terminated.has(child)) { child.stdin?.write(text); } });
       } else {
         child.stdin?.end(options.input);
       }
     });
+  }
+
+  // The language client consumes the streams directly and owns JSON-RPC
+  // shutdown. The runner owns the spawned process group.
+  startStdio(executable: string, args: readonly string[], options: Pick<ProcessRunOptions, 'cwd' | 'env'>): Promise<{
+    process: ChildProcess; stop(): Promise<void>;
+  }> {
+    return new Promise((resolve, reject) => {
+      let process: ChildProcess;
+      try {
+        process = this.spawnChild(executable, args, options, true);
+      } catch (error) {
+        reject(this.startError(executable, error));
+        return;
+      }
+      process.on('error', error => reject(this.startError(executable, error)));
+      process.once('spawn', () => resolve({
+        process,
+        stop: () => new Promise<void>(done => {
+          if (!this.running.has(process)) { done(); return; }
+          const finish = (): void => {
+            clearTimeout(deadline);
+            process.off('exit', finish);
+            process.stdin?.destroy();
+            process.stdout?.destroy();
+            process.stderr?.destroy();
+            done();
+          };
+          const deadline = setTimeout(finish, KILL_GRACE_MS + SETTLE_AFTER_EXIT_MS);
+          deadline.unref();
+          if (process.exitCode !== null || process.signalCode !== null) {
+            this.terminate(process);
+            finish();
+          } else {
+            process.once('exit', finish);
+            this.terminate(process);
+          }
+        }),
+      }));
+    });
+  }
+
+  private spawnChild(
+    executable: string, args: readonly string[], options: Pick<ProcessRunOptions, 'cwd' | 'env'>, stdin: boolean,
+  ): ChildProcess {
+    const child = spawn(executable, [...args], {
+      cwd: options.cwd,
+      env: options.env === undefined ? process.env : { ...process.env, ...options.env },
+      shell: false,
+      windowsHide: true,
+      detached: USE_PROCESS_GROUPS,
+      stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    });
+    this.running.add(child);
+    child.once('close', () => { this.running.delete(child); });
+    return child;
   }
 
   dispose(): void {

@@ -1,3 +1,6 @@
+import { ProcessRunner } from '../cli/processRunner';
+import type { MioTextTabs } from '../editor/textTabs';
+import { cliLocaleArguments } from '../cli/workspaceOptions';
 import { timedAsync } from '../editor/performance';
 import { MioPushDiagnostics } from '../diagnostics/pushDiagnostics';
 import { completionContext } from '../editor/completionContext';
@@ -44,6 +47,7 @@ export interface MioLanguageClientHost {
 export interface MioLanguageClientOptions {
   output: vscode.OutputChannel;
   cli: MioCliService;
+  tabs?: MioTextTabs;
 }
 
 function errorMessage(error: unknown): string {
@@ -53,7 +57,9 @@ function errorMessage(error: unknown): string {
 // 通过 vscode-languageclient 连接 `mio lsp`。
 // server 未就绪时保持 CLI 回退，就绪后由 server 独占诊断。
 export class MioLanguageClient implements MioLanguageClientHost {
-  private readonly liveDiagnostics = new MioPushDiagnostics();
+  private readonly runner = new ProcessRunner();
+  private serverProcess: { stop(): Promise<void> } | undefined;
+  private readonly liveDiagnostics: MioPushDiagnostics;
   private lifecycle: Promise<void> = Promise.resolve();
   private client: LanguageClient | undefined;
   private currentState: MioLanguageServerState = 'disabled';
@@ -68,6 +74,7 @@ export class MioLanguageClient implements MioLanguageClientHost {
   private readonly outputChannel: vscode.OutputChannel;
 
   constructor(private readonly options: MioLanguageClientOptions) {
+    this.liveDiagnostics = new MioPushDiagnostics(options.tabs);
     // 扩展先释放 OutputChannel 时，language client 的进程退出回调仍可能写入；
     // 代理在 dispose 后静默丢弃，避免 "Channel has been closed" 未捕获异常。
     this.outputChannel = {
@@ -93,6 +100,12 @@ export class MioLanguageClient implements MioLanguageClientHost {
     return this.currentState;
   }
 
+  get hasNativeOrganizeImports(): boolean {
+    const provider = this.client?.initializeResult?.capabilities.codeActionProvider;
+    return this.ready && (provider === true || (typeof provider === 'object' &&
+      (provider.codeActionKinds?.some(kind => kind === 'source.organizeImports' || kind === 'source') ?? true)));
+  }
+
   get ready(): boolean {
     return this.currentState === 'ready' && this.client !== undefined;
   }
@@ -107,7 +120,8 @@ export class MioLanguageClient implements MioLanguageClientHost {
       return;
     }
 
-    const resolution = this.options.cli.resolve();
+    const resolution = await this.options.cli.resolve();
+    if (this.disposed) { return; }
     if (resolution.kind !== 'found') {
       this.log(`language server not started: ${resolution.message}`);
       // Without this, a missing CLI only shows up in the Output channel and the
@@ -129,14 +143,21 @@ export class MioLanguageClient implements MioLanguageClientHost {
       const bunkoRoot =
         workspaceFolder === undefined
           ? undefined
-          : findBunkoRoot(path.join(workspaceFolder, 'mio-workspace.mio'));
+          : await findBunkoRoot(path.join(workspaceFolder, 'mio-workspace.mio'));
+      if (this.disposed) { return; }
       const launch = buildServerLaunch({
         executable: resolution.executable,
         workspaceFolder,
         bunkoRoot,
         baseEnv: process.env,
+        localeArgs: cliLocaleArguments(),
       });
-      const serverOptions: ServerOptions = launch;
+      const serverOptions: ServerOptions = async () => {
+        await this.serverProcess?.stop();
+        const process = await this.runner.startStdio(launch.command, launch.args, launch.options);
+        this.serverProcess = process;
+        return process.process;
+      };
       this.sourceWatcher?.dispose();
       this.sourceWatcher = vscode.workspace.createFileSystemWatcher('**/*.mio');
       const clientOptions: LanguageClientOptions = {
@@ -259,6 +280,8 @@ export class MioLanguageClient implements MioLanguageClientHost {
       }
       this.sourceWatcher?.dispose();
       this.sourceWatcher = undefined;
+      await this.serverProcess?.stop();
+      this.serverProcess = undefined;
       this.setState('failed');
     } finally {
       this.starting = false;
@@ -331,7 +354,9 @@ export class MioLanguageClient implements MioLanguageClientHost {
     this.disposed = true;
     this.liveDiagnostics.dispose();
     this.listeners.clear();
-    this.disposal = this.enqueue(() => this.shutdownClient()).catch(() => undefined);
+    this.disposal = this.enqueue(() => this.shutdownClient())
+      .catch(() => undefined)
+      .finally(() => this.runner.dispose());
     return this.disposal;
   }
 
@@ -354,6 +379,8 @@ export class MioLanguageClient implements MioLanguageClientHost {
         // 忽略重复释放。
       }
     }
+    await this.serverProcess?.stop();
+    this.serverProcess = undefined;
     this.sourceWatcher?.dispose();
     this.sourceWatcher = undefined;
     this.stopping = false;

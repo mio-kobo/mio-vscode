@@ -13,6 +13,7 @@ export interface MioServerLaunchInput {
   workspaceFolder?: string | undefined;
   bunkoRoot?: string | undefined;
   baseEnv?: NodeJS.ProcessEnv | undefined;
+  localeArgs?: readonly string[] | undefined;
 }
 
 // 启动 `mio lsp`。仅通过参数数组传递，不拼接 shell 命令。
@@ -30,7 +31,7 @@ export function buildServerLaunch(
   options.env = env;
   return {
     command: input.executable,
-    args: ['lsp'],
+    args: ['lsp', ...(input.localeArgs ?? [])],
     options,
   };
 }

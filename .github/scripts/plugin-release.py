@@ -105,6 +105,13 @@ def check_unpublished(platform, version):
     print(f"Not yet published: {platform} {version}")
 
 
+def check_stable(version):
+    require(
+        re.fullmatch(rf"{NUMBER}\.{NUMBER}\.{NUMBER}", version) is not None,
+        f"Internal/prerelease version {version!r} is not allowed to be published to any marketplace",
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=["jetbrains", "vscode"])
@@ -113,8 +120,11 @@ def main():
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--checksum", action="store_true")
     parser.add_argument("--unpublished", action="store_true")
+    parser.add_argument("--stable", action="store_true")
     args = parser.parse_args()
     version = tag_version(args.platform, args.tag)
+    if args.stable or args.unpublished:
+        check_stable(version)
     check_source(args.platform, version, args.gradle_version)
     if args.archive:
         check_archive(args.platform, version, args.archive)

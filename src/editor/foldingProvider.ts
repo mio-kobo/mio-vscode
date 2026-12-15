@@ -1,21 +1,43 @@
+import { setImmediate } from 'node:timers/promises';
+import { performance } from 'node:perf_hooks';
+import { DocumentCache, documentKey } from './documentCache';
+import { timed, timedAsync } from './performance';
 import * as vscode from 'vscode';
 
 interface Bracket {
   character: '{' | '[' | '(';
   line: number;
-  column: number;
+  index: number;
 }
 
 // 轻量扫描 Mio 源码的括号与块注释，提供语法级折叠范围。
 export class MioFoldingRangeProvider implements vscode.FoldingRangeProvider {
-  provideFoldingRanges(
+  private readonly cache = new DocumentCache<vscode.FoldingRange[]>();
+
+  async provideFoldingRanges(
     document: vscode.TextDocument,
     _context: vscode.FoldingContext,
     token: vscode.CancellationToken,
-  ): vscode.FoldingRange[] {
+  ): Promise<vscode.FoldingRange[] | undefined> {
+    if (token.isCancellationRequested || document.lineCount > 20_000 ||
+        document.offsetAt(new vscode.Position(document.lineCount - 1, Number.MAX_SAFE_INTEGER)) > 512 * 1024) { return undefined; }
+    const key = documentKey(document);
+    const cached = this.cache.get(document, key);
+    if (cached) { return timed('foldingCacheHit', () => cached); }
+    const version = document.version;
+    const ranges = await timedAsync('foldingScan', () => this.scan(document, token));
+    if (document.isClosed || document.version !== version || token.isCancellationRequested) { return undefined; }
+    if (ranges) { this.cache.set(document, key, ranges); }
+    return ranges;
+  }
+
+  private async scan(document: vscode.TextDocument, token: vscode.CancellationToken): Promise<vscode.FoldingRange[] | undefined> {
+    const version = document.version;
     const lines = document.getText().split(/\r?\n/);
     const ranges: vscode.FoldingRange[] = [];
     const stack: Bracket[] = [];
+    const openings: Record<Bracket['character'], Bracket[]> = { '{': [], '[': [], '(': [] };
+    let deadline = performance.now() + 4;
 
     let inBlockComment = false;
     let blockCommentStart = -1;
@@ -35,11 +57,14 @@ export class MioFoldingRangeProvider implements vscode.FoldingRangeProvider {
     };
 
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-      if (token.isCancellationRequested) {
-        break;
-      }
+      if (token.isCancellationRequested) { return undefined; }
       const line = lines[lineIndex] ?? '';
       for (let column = 0; column < line.length; column += 1) {
+        if ((column & 1023) === 0 && performance.now() >= deadline) {
+          await setImmediate();
+          if (document.isClosed || document.version !== version || token.isCancellationRequested) { return undefined; }
+          deadline = performance.now() + 4;
+        }
         const character = line[column];
         if (character === undefined) {
           break;
@@ -103,7 +128,9 @@ export class MioFoldingRangeProvider implements vscode.FoldingRangeProvider {
           character === '[' ||
           character === '('
         ) {
-          stack.push({ character, line: lineIndex, column });
+          const opening: Bracket = { character, line: lineIndex, index: stack.length };
+          stack.push(opening);
+          openings[character].push(opening);
           continue;
         }
 
@@ -118,19 +145,13 @@ export class MioFoldingRangeProvider implements vscode.FoldingRangeProvider {
               : character === ']'
                 ? '['
                 : '(';
-          let openIndex = stack.length - 1;
-          while (
-            openIndex >= 0 &&
-            stack[openIndex]?.character !== expected
-          ) {
-            openIndex -= 1;
-          }
-          if (openIndex >= 0) {
-            const open = stack[openIndex];
-            if (open !== undefined) {
-              stack.splice(openIndex);
-              addRange(open.line, lineIndex);
+          const open = openings[expected].at(-1);
+          if (open) {
+            while (stack.length > open.index) {
+              const bracket = stack.pop()!;
+              openings[bracket.character].pop();
             }
+            addRange(open.line, lineIndex);
           }
         }
       }

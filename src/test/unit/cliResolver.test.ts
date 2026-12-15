@@ -29,10 +29,10 @@ suite('Mio CLI resolver', () => {
     fs.rmSync(temporaryRoot, { recursive: true, force: true });
   });
 
-  test('uses a configured path with spaces and non-ASCII characters', () => {
+  test('uses a configured path with spaces and non-ASCII characters', async () => {
     const directory = path.join(temporaryRoot, 'Mio CLI 中文 日本語');
     const file = createExecutable(directory);
-    const resolution = resolveMioExecutable({ configuredPath: file });
+    const resolution = await resolveMioExecutable({ configuredPath: file });
     assert.equal(resolution.kind, 'found');
     if (resolution.kind === 'found') {
       assert.equal(resolution.source, 'configured');
@@ -40,16 +40,16 @@ suite('Mio CLI resolver', () => {
     }
   });
 
-  test('strips surrounding quotes from the configured path', () => {
+  test('strips surrounding quotes from the configured path', async () => {
     const file = createExecutable(path.join(temporaryRoot, 'bin'));
-    const resolution = resolveMioExecutable({
+    const resolution = await resolveMioExecutable({
       configuredPath: `"${file}"`,
     });
     assert.equal(resolution.kind, 'found');
   });
 
-  test('reports a missing configured path', () => {
-    const resolution = resolveMioExecutable({
+  test('reports a missing configured path', async () => {
+    const resolution = await resolveMioExecutable({
       configuredPath: path.join(temporaryRoot, 'missing', executableName),
     });
     assert.equal(resolution.kind, 'invalid');
@@ -58,10 +58,10 @@ suite('Mio CLI resolver', () => {
     }
   });
 
-  test('discovers the CLI from PATH', () => {
+  test('discovers the CLI from PATH', async () => {
     const bin = path.join(temporaryRoot, 'bin with spaces');
     const file = createExecutable(bin);
-    const resolution = resolveMioExecutable({
+    const resolution = await resolveMioExecutable({
       envPath: [path.join(temporaryRoot, 'empty'), bin].join(path.delimiter),
     });
     assert.equal(resolution.kind, 'found');
@@ -71,14 +71,14 @@ suite('Mio CLI resolver', () => {
     }
   });
 
-  test('returns notFound when PATH has no Mio CLI', () => {
-    const resolution = resolveMioExecutable({
+  test('returns notFound when PATH has no Mio CLI', async () => {
+    const resolution = await resolveMioExecutable({
       envPath: path.join(temporaryRoot, 'empty'),
     });
     assert.equal(resolution.kind, 'notFound');
   });
 
-  test('reports a non-executable CLI on Unix', () => {
+  test('reports a non-executable CLI on Unix', async () => {
     if (process.platform === 'win32') {
       return;
     }
@@ -87,33 +87,33 @@ suite('Mio CLI resolver', () => {
     const file = path.join(bin, executableName);
     fs.writeFileSync(file, '', 'utf8');
     fs.chmodSync(file, 0o644);
-    const resolution = resolveMioExecutable({ envPath: bin });
+    const resolution = await resolveMioExecutable({ envPath: bin });
     assert.equal(resolution.kind, 'invalid');
     if (resolution.kind === 'invalid') {
       assert.match(resolution.message, /not executable/u);
     }
   });
 
-  test('expands a leading home directory', () => {
+  test('expands a leading home directory', async () => {
     const home = path.join(temporaryRoot, 'home');
     createExecutable(home);
-    const resolution = resolveMioExecutable({
+    const resolution = await resolveMioExecutable({
       configuredPath: `~/${executableName}`,
       homeDir: home,
     });
     assert.equal(resolution.kind, 'found');
   });
 
-  test('rejects a directory configured as the CLI', () => {
+  test('rejects a directory configured as the CLI', async () => {
     const directory = path.join(temporaryRoot, 'bin');
     fs.mkdirSync(directory, { recursive: true });
-    const resolution = resolveMioExecutable({
+    const resolution = await resolveMioExecutable({
       configuredPath: directory,
     });
     assert.equal(resolution.kind, 'invalid');
   });
 
-  test('rejects Windows batch launchers', () => {
+  test('rejects Windows batch launchers', async () => {
     if (process.platform !== 'win32') {
       return;
     }
@@ -121,10 +121,20 @@ suite('Mio CLI resolver', () => {
     fs.mkdirSync(directory, { recursive: true });
     const file = path.join(directory, 'mio.cmd');
     fs.writeFileSync(file, '@echo off\r\n', 'utf8');
-    const resolution = resolveMioExecutable({ configuredPath: file });
+    const resolution = await resolveMioExecutable({ configuredPath: file });
     assert.equal(resolution.kind, 'invalid');
     if (resolution.kind === 'invalid') {
       assert.match(resolution.message, /native executables/u);
     }
+  });
+  test('skips relative PATH entries without probing the working directory', async () => {
+    const probes: string[] = [];
+    const result = await resolveMioExecutable({
+      envPath: ['.', 'tools', ''].join(path.delimiter),
+      fileExists: file => { probes.push(file); return true; },
+      isExecutable: () => true,
+    });
+    assert.deepEqual(probes, []);
+    assert.equal(result.kind, 'notFound');
   });
 });

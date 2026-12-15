@@ -33,7 +33,7 @@ export type TestOutcome = 'passed' | 'failed' | 'skipped';
 
 export interface TestResult {
   name: string;
-  // File name as reported by the CLI (relative to the package directory).
+  // File name as reported by the CLI, relative to the package directory or absolute.
   file: string;
   outcome: TestOutcome;
   durationMs: number | undefined;
@@ -100,13 +100,13 @@ function toTestResult(raw: RawTest): TestResult {
     (failure) => failure.message ?? '',
   );
   // The documented skip protocol: the marker record, then the reason record.
-  if (messages[0] === SKIP_MARKER) {
+  if (raw.status === 'skipped' || messages[0] === SKIP_MARKER) {
     return {
       name: raw.name,
       file: raw.path,
       outcome: 'skipped',
       durationMs: raw.duration_ms,
-      messages: messages.slice(1),
+      messages: messages[0] === SKIP_MARKER ? messages.slice(1) : messages,
     };
   }
   return {

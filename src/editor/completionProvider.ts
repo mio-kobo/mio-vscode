@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { t } from '../i18n';
 import { completionContext } from './completionContext';
 import { ImportIndex } from './imports';
 import { timed } from './performance';
@@ -21,7 +22,7 @@ export class MioCompletionProvider implements vscode.CompletionItemProvider, vsc
         const range = new vscode.Range(document.positionAt(imported.start), position.translate(0, suffix.length));
         for (const module of this.imports.candidates(imported.prefix)) {
           const item = new vscode.CompletionItem(module, vscode.CompletionItemKind.Module);
-          item.range = range; item.insertText = module; item.detail = 'Mio local import path (v2.1.2 catalog / workspace)';
+          item.range = range; item.insertText = module; item.detail = t('completion.importPathDetail');
           items.push(item);
         }
         return new vscode.CompletionList(items, true);
@@ -33,7 +34,7 @@ export class MioCompletionProvider implements vscode.CompletionItemProvider, vsc
         const item = new vscode.CompletionItem(candidate.label, vscode.CompletionItemKind.Snippet);
         item.insertText = new vscode.SnippetString(candidate.insert);
         item.range = new vscode.Range(position.translate(0, -context.word.length), position);
-        item.detail = 'Mio smart snippet'; item.sortText = '0' + candidate.label;
+        item.detail = t('completion.smartSnippetDetail'); item.sortText = '0' + candidate.label;
         items.push(item);
       }
       return new vscode.CompletionList(items, false);

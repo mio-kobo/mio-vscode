@@ -76,9 +76,9 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then cd .release-source; fi
           if [ "$GITHUB_EVENT_NAME" = push ] || [ "$PUBLISH_REQUESTED" = true ]; then
-            python3 .github/scripts/plugin-release.py vscode "$RELEASE_TAG" --unpublished
+            python3 .github/scripts/plugin-release.py vscode "$RELEASE_TAG" --stable --unpublished
           else
-            python3 .github/scripts/plugin-release.py vscode "$RELEASE_TAG"
+            python3 .github/scripts/plugin-release.py vscode "$RELEASE_TAG" --stable
           fi
       - name: Install maintained locked publishing tool
         run: npm ci

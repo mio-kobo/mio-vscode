@@ -1,15 +1,18 @@
+import { MioTextTabs } from './editor/textTabs';
 import { MioFormatter } from './editor/formatter';
+import { initI18n, t } from './i18n';
 import { MioCompletionProvider } from './editor/completionProvider';
 import { MioSemicolonProvider } from './editor/semicolonProvider';
 import * as vscode from 'vscode';
+import { MioCodeActions } from './editor/codeActions';
+import { MioCliInstaller } from './commands/installCli';
+import { traceActions } from './commands/trace';
+import { newProject } from './commands/newProject';
+import { MioTaskProvider } from './cli/taskProvider';
+import { MioStatus } from './ui/status';
 import { MioCliService } from './cli/cliService';
 import { ProcessRunner } from './cli/processRunner';
 import { MioCommands } from './commands/commands';
-import {
-  MioGraphCommands,
-  type GenerateGraphOptions,
-  type MioGraphGenerationOutcome,
-} from './commands/graphCommands';
 import { MioDiagnosticManager } from './diagnostics/diagnosticManager';
 import { MioFoldingRangeProvider } from './editor/foldingProvider';
 import {
@@ -36,11 +39,6 @@ export interface MioExtensionApi {
   clearDiagnostics(uri: vscode.Uri): void;
   getLanguageServerState(): MioLanguageServerState;
   getDiagnosticsOwner(): MioDiagnosticsOwner;
-  // 未来的蓝图编辑器（Webview / React Flow）可以直接调用该入口。
-  generateMioGraphSource(
-    uri: vscode.Uri,
-    options?: GenerateGraphOptions,
-  ): Promise<MioGraphGenerationOutcome>;
   // Test Explorer hooks (used by integration tests and future UIs).
   refreshTests(): Promise<void>;
   getDiscoveredTests(): DiscoveredTest[];
@@ -55,23 +53,29 @@ function errorMessage(error: unknown): string {
 export async function activate(
   context: vscode.ExtensionContext,
 ): Promise<MioExtensionApi> {
+  initI18n(vscode.env.language);
   const output = vscode.window.createOutputChannel('Mio');
   const runner = new ProcessRunner();
   const cli = new MioCliService();
-  const diagnostics = new MioDiagnosticManager({ output, runner, cli });
+  const tabs = new MioTextTabs();
+  const diagnostics = new MioDiagnosticManager({ output, runner, cli, tabs });
   const formatter = new MioFormatter(cli, runner, output);
   const commands = new MioCommands({ output, runner, cli, diagnostics });
-  const graphCommands = new MioGraphCommands({ output, runner, cli });
-  const languageClient = new MioLanguageClient({ output, cli });
+  const languageClient = new MioLanguageClient({ output, cli, tabs });
   const tests = new MioTestController({ output, runner, cli });
+
+  const installer = new MioCliInstaller(context.globalStorageUri, runner);
+  const status = new MioStatus(cli, runner);
+  const trustListener = vscode.workspace.onDidGrantWorkspaceTrust(() => {
+    void status.update(languageClient.state);
+  });
 
   // server 就绪时由它独占诊断；其余状态（禁用、失败、停止）回到 CLI 回退。
   const languageStateListener = languageClient.onDidChangeState((state) => {
+    void status.update(state);
     const lspOwnsDiagnostics = state === 'ready';
     diagnostics.setFallbackEnabled(!lspOwnsDiagnostics);
-    if (lspOwnsDiagnostics) {
-      void tests.refresh();
-    }
+    tests.setLanguageServerReady(lspOwnsDiagnostics);
     output.appendLine(
       `[lsp] state=${state} diagnostics=${lspOwnsDiagnostics ? 'language server' : 'CLI fallback'}`,
     );
@@ -86,10 +90,14 @@ export async function activate(
       } catch (error) {
         const message = errorMessage(error);
         output.appendLine(`[command] ${message}`);
+        const openOutputLabel = t('common.openOutput');
         void vscode.window
-          .showErrorMessage(`Mio command failed: ${message}`, 'Open Output')
+          .showErrorMessage(
+            t('extension.commandFailed', { message }),
+            openOutputLabel,
+          )
           .then((choice) => {
-            if (choice === 'Open Output') {
+            if (choice === openOutputLabel) {
               output.show(true);
             }
           });
@@ -108,6 +116,13 @@ export async function activate(
   };
 
   const commandDisposables = [
+    ...traceActions.map(action => vscode.commands.registerCommand(`mio.trace.${action}`, (uri?: vscode.Uri) =>
+      guard(() => commands.inspectArtifact('trace', uri, action))())),
+    vscode.commands.registerCommand('mio.execMochi', (uri?: vscode.Uri) => guard(() => commands.inspectArtifact('exec', uri))()),
+    vscode.commands.registerCommand('mio.disassembleMochi', (uri?: vscode.Uri) => guard(() => commands.inspectArtifact('disasm', uri))()),
+    vscode.commands.registerCommand('mio.installCli', guard(() => installer.install())),
+    vscode.commands.registerCommand('mio.newProject', guard(newProject)),
+    vscode.commands.registerCommand('mio.showStatusMenu', guard(() => status.showMenu())),
     vscode.commands.registerCommand('mio.formatDocument', guard(() => runEditorCommand('editor.action.formatDocument'))),
     vscode.commands.registerCommand('mio.organizeImports', guard(() => runEditorCommand('editor.action.organizeImports'))),
     vscode.commands.registerCommand('mio.checkFormatting', guard(async () => {
@@ -139,18 +154,20 @@ export async function activate(
       'mio.restartLanguageServer',
       guard(async () => {
         cli.invalidate();
+        tests.invalidateCli();
+        status.invalidate();
         await languageClient.restart(context);
+        void status.update(languageClient.state);
       }),
-    ),
-    vscode.commands.registerCommand(
-      'mioGraph.generateSource',
-      guard(() => graphCommands.generateFromActiveEditor()),
     ),
   ];
 
   const mioSelector: vscode.DocumentSelector = [{ language: 'mio' }, { language: 'mio-test' }];
   const completion = new MioCompletionProvider();
+  const taskProvider = new MioTaskProvider(cli, runner);
+  const taskRegistration = vscode.tasks.registerTaskProvider('mio', taskProvider);
   const editing = [vscode.languages.registerDocumentFormattingEditProvider(mioSelector, formatter),
+    vscode.languages.registerCodeActionsProvider(mioSelector, new MioCodeActions(() => languageClient.hasNativeOrganizeImports), MioCodeActions),
     completion, vscode.languages.registerCompletionItemProvider(mioSelector, completion, '"', '/'),
     vscode.languages.registerOnTypeFormattingEditProvider(mioSelector, new MioSemicolonProvider(), '\n')];
   const changeListener = vscode.workspace.onDidChangeTextDocument(event => { if (event.contentChanges.length) { diagnostics.onDidChange(event.document); } });
@@ -162,18 +179,8 @@ export async function activate(
   const saveListener = vscode.workspace.onDidSaveTextDocument((document) => {
     diagnostics.onDidSave(document);
   });
-  const tabListener = vscode.window.tabGroups.onDidChangeTabs(event => {
-    for (const group of vscode.window.tabGroups.all) {
-      for (const tab of group.tabs) {
-        if (tab.input instanceof vscode.TabInputText) { diagnostics.onDidOpenTab(tab.input.uri); }
-      }
-    }
-    for (const tab of event.closed) {
-      if (tab.input instanceof vscode.TabInputText &&
-          !vscode.window.tabGroups.all.some(group => group.tabs.some(other => other.input instanceof vscode.TabInputText && other.input.uri.toString() === (tab.input as vscode.TabInputText).uri.toString()))) {
-        diagnostics.onDidCloseTab(tab.input.uri);
-      }
-    }
+  const tabListener = tabs.onDidChange(({ uri, key, open }) => {
+    if (!open) { diagnostics.onDidCloseTab(uri, key); }
   });
   const closeListener = vscode.workspace.onDidCloseTextDocument((document) => {
     diagnostics.onDidClose(document);
@@ -183,12 +190,20 @@ export async function activate(
       if (!event.affectsConfiguration('mio')) {
         return;
       }
-      if (event.affectsConfiguration('mio.executablePath')) { cli.invalidate(); }
+      if (event.affectsConfiguration('mio.executablePath')) {
+        cli.invalidate();
+        tests.invalidateCli();
+        status.invalidate();
+      }
       if (
         event.affectsConfiguration('mio.executablePath') ||
-        event.affectsConfiguration('mio.languageServer.enabled')
+        event.affectsConfiguration('mio.languageServer.enabled') ||
+        event.affectsConfiguration('mio.cliLanguage')
       ) {
-        void languageClient.restart(context);
+        if (diagnostics.diagnosticsOwner === 'cli') { diagnostics.onConfigurationChanged(); }
+        void languageClient.restart(context)
+          .then(() => status.update(languageClient.state))
+          .catch(error => output.appendLine(`[lsp] ${errorMessage(error)}`));
         return;
       }
       if (event.affectsConfiguration('mio.diagnostics')) {
@@ -211,14 +226,17 @@ export async function activate(
     saveListener.dispose();
     closeListener.dispose();
     tabListener.dispose();
+    tabs.dispose();
     configurationListener.dispose();
     languageStateListener.dispose();
     folding.dispose();
     tests.dispose();
+    taskRegistration.dispose();
+    trustListener.dispose();
+    status.dispose();
     for (const command of commandDisposables) {
       command.dispose();
     }
-    graphCommands.dispose();
     diagnostics.dispose();
     cli.dispose();
     runner.dispose();
@@ -235,17 +253,17 @@ export async function activate(
     clearDiagnostics: (uri) => diagnostics.clearDocument(uri),
     getLanguageServerState: () => languageClient.state,
     getDiagnosticsOwner: () => diagnostics.diagnosticsOwner,
-    generateMioGraphSource: (uri, options) =>
-      graphCommands.generateFromUri(uri, options),
     refreshTests: () => tests.refresh(),
     getDiscoveredTests: () => tests.getDiscoveredTests(),
     runAllTests: () => tests.runAll(),
     dispose: () => disposable.dispose(),
   };
 
-  output.appendLine('Mio — Programming Language Tools activated.');
+  output.appendLine(t('extension.activated'));
   try {
-    void languageClient.start(context).catch(error => output.appendLine(`[lsp] ${errorMessage(error)}`));
+    void languageClient.start(context)
+      .then(() => status.update(languageClient.state))
+      .catch(error => output.appendLine(`[lsp] ${errorMessage(error)}`));
   } catch (error) {
     output.appendLine(`[lsp] ${errorMessage(error)}`);
   }

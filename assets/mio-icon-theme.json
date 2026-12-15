@@ -8,11 +8,15 @@
     },
     "_mio_test": {
       "iconPath": "./test-file.png"
+    },
+    "_mttd": {
+      "iconPath": "./mttd-file.png"
     }
   },
   "fileExtensions": {
     "mio": "_mio",
     "mochi": "_mochi",
+    "mttd": "_mttd",
     "test.mio": "_mio_test"
   },
   "fileNames": {
@@ -21,6 +25,7 @@
   "languageIds": {
     "mio": "_mio",
     "mio-test": "_mio_test",
-    "mochi": "_mochi"
+    "mochi": "_mochi",
+    "mttd": "_mttd"
   }
 }

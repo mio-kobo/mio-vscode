@@ -1,8 +1,14 @@
+import { availableParallelism } from 'node:os';
+import { setImmediate } from 'node:timers/promises';
+import { documentKey } from '../editor/documentCache';
+import { timedAsync } from '../editor/performance';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { MioCliService } from '../cli/cliService';
 import { ProcessRunError, type ProcessRunner } from '../cli/processRunner';
-import { findBunkoRoot } from '../util/paths';
+import { t } from '../i18n';
+import { jobsArguments } from '../cli/commandOptions';
+import { cliBunkoEnvironment, cliLocaleArguments } from '../cli/workspaceOptions';
 import {
   buildRunPattern,
   isTestFileName,
@@ -45,46 +51,102 @@ export class MioTestController implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
   private readonly reloadTimers = new Map<string, NodeJS.Timeout>();
 
+  private readonly documents = new Map<string, vscode.TextDocument>();
+  private readonly indexed = new WeakMap<vscode.TextDocument, { version: number; server: number }>();
+  private readonly resolving = new Map<string, Promise<void>>();
+  private readonly symbolQueue = new Set<vscode.TextDocument>();
+  private draining = false;
+  private discoveredFiles = new Set<string>();
+  private discovering: Promise<void> | undefined;
+  private fileChanges: Map<string, vscode.Uri | undefined> | undefined;
+  private scanTimer: NodeJS.Timeout | undefined;
+  private jobsSupport: { executable: string; result: Promise<boolean> } | undefined;
+  private server = 0;
+  private ready = false;
+  private disposed = false;
+
   constructor(private readonly deps: TestControllerDependencies) {
     this.controller = vscode.tests.createTestController('mio', 'Mio');
     this.controller.resolveHandler = async (item) => {
-      if (item === undefined) {
-        await this.discoverFiles();
-      } else {
-        await this.loadTests(item);
+      if (!item) { await this.discoverFiles(); }
+      else if (item.uri && this.ready) {
+        const document = this.documents.get(item.id) ?? await vscode.workspace.openTextDocument(item.uri).then(
+          opened => opened, () => undefined,
+        );
+        if (document) { await this.loadTests(item, document); }
       }
     };
     this.controller.refreshHandler = () => this.refresh();
     this.controller.createRunProfile(
-      'Run',
-      vscode.TestRunProfileKind.Run,
-      async (request, token) => {
-        await this.runRequest(request, token);
-      },
-      true,
+      t('testing.runProfile'), vscode.TestRunProfileKind.Run,
+      async (request, token) => { await this.runRequest(request, token); }, true,
     );
 
+    const remember = (document: vscode.TextDocument): void => {
+      if (!isTestFileName(document.uri.path) || document.uri.scheme !== 'file') { return; }
+      const key = documentKey(document);
+      this.documents.set(key, document);
+      this.upsertFile(document.uri);
+      this.scheduleReload(document);
+    };
+    for (const document of vscode.workspace.textDocuments) { remember(document); }
     const watcher = vscode.workspace.createFileSystemWatcher('**/*_test.mio');
     this.disposables.push(
       watcher,
-      watcher.onDidCreate((uri) => this.upsertFile(uri)),
-      watcher.onDidDelete((uri) => this.controller.items.delete(uri.toString())),
-      watcher.onDidChange((uri) => this.scheduleReload(uri)),
-      vscode.workspace.onDidChangeTextDocument((event) => {
-        if (isTestFileName(event.document.uri.path)) {
-          this.scheduleReload(event.document.uri);
+      watcher.onDidCreate(uri => {
+        const key = uri.toString();
+        this.fileChanges?.set(key, uri);
+        this.discoveredFiles.add(key);
+        this.upsertFile(uri);
+      }),
+      watcher.onDidDelete(uri => {
+        const key = uri.toString();
+        this.fileChanges?.set(key, undefined);
+        this.discoveredFiles.delete(key);
+        this.controller.items.delete(key);
+      }),
+      watcher.onDidChange(uri => {
+        const document = this.documents.get(uri.toString());
+        if (document) { this.scheduleReload(document); }
+      }),
+      vscode.workspace.onDidChangeWorkspaceFolders(() => this.scheduleDiscovery()),
+      vscode.workspace.onDidOpenTextDocument(remember),
+      vscode.workspace.onDidCloseTextDocument(document => {
+        if (!isTestFileName(document.uri.path)) { return; }
+        const key = documentKey(document);
+        if (this.documents.get(key) !== document) { return; }
+        this.documents.delete(key);
+        this.symbolQueue.delete(document);
+        if (!this.discoveredFiles.has(key) && !vscode.workspace.getWorkspaceFolder(document.uri)) {
+          this.controller.items.delete(key);
+        }
+        const timer = this.reloadTimers.get(key);
+        if (timer) { clearTimeout(timer); }
+        this.reloadTimers.delete(key);
+      }),
+      vscode.workspace.onDidChangeTextDocument(event => {
+        if (event.contentChanges.length && isTestFileName(event.document.uri.path)) {
+          this.scheduleReload(event.document);
         }
       }),
       this.controller,
     );
   }
 
-  // Re-discover everything, e.g. after the language server becomes ready.
-  async refresh(): Promise<void> {
-    await this.discoverFiles();
-    for (const [, item] of this.controller.items) {
-      await this.loadTests(item);
+  setLanguageServerReady(ready: boolean): void {
+    if (ready === this.ready) { return; }
+    this.ready = ready;
+    this.server++;
+    if (ready) {
+      void this.indexOpenDocuments();
+      this.scheduleDiscovery();
     }
+  }
+
+  invalidateCli(): void { this.jobsSupport = undefined; }
+
+  async refresh(): Promise<void> {
+    await Promise.all([this.indexOpenDocuments(), this.discoverFiles()]);
   }
 
   // Snapshot of the tests currently shown in the Test Explorer.
@@ -116,10 +178,14 @@ export class MioTestController implements vscode.Disposable {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.ready = false;
+    if (this.scanTimer) { clearTimeout(this.scanTimer); }
     for (const timer of this.reloadTimers.values()) {
       clearTimeout(timer);
     }
     this.reloadTimers.clear();
+    this.symbolQueue.clear();
     for (const disposable of this.disposables) {
       disposable.dispose();
     }
@@ -127,16 +193,53 @@ export class MioTestController implements vscode.Disposable {
 
   // ---- discovery ----
 
-  private async discoverFiles(): Promise<void> {
-    const uris = await vscode.workspace.findFiles('**/*_test.mio', EXCLUDE_GLOB);
-    const known = new Set(uris.map((uri) => uri.toString()));
-    for (const [id] of this.controller.items) {
-      if (!known.has(id)) {
-        this.controller.items.delete(id);
+  private scheduleDiscovery(): void {
+    if (this.scanTimer) { clearTimeout(this.scanTimer); }
+    this.scanTimer = setTimeout(() => {
+      this.scanTimer = undefined;
+      void this.discoverFiles().catch(() => undefined);
+    }, REFRESH_DEBOUNCE_MS);
+    this.scanTimer.unref();
+  }
+
+  private discoverFiles(): Promise<void> {
+    if (this.discovering) { return this.discovering; }
+    const changes = new Map<string, vscode.Uri | undefined>();
+    this.fileChanges = changes;
+    const work = timedAsync('testFileDiscovery', async () => {
+      const uris = await vscode.workspace.findFiles('**/*_test.mio', EXCLUDE_GLOB);
+      if (this.disposed) { return; }
+      const known = new Set<string>();
+      for (const [index, uri] of uris.entries()) {
+        if (index % 64 === 0) {
+          await setImmediate();
+          if (this.disposed) { return; }
+        }
+        const key = uri.toString();
+        if (changes.has(key) && !changes.get(key)) { continue; }
+        known.add(key);
+        this.upsertFile(uri);
       }
-    }
-    for (const uri of uris) {
-      this.upsertFile(uri);
+      for (const [key, uri] of changes) {
+        if (uri) { known.add(key); } else { known.delete(key); }
+      }
+      for (const key of this.discoveredFiles) {
+        if (!known.has(key) && !this.documents.has(key)) { this.controller.items.delete(key); }
+      }
+      this.discoveredFiles = known;
+    });
+    this.discovering = work.finally(() => {
+      this.discovering = undefined;
+      this.fileChanges = undefined;
+    });
+    return this.discovering;
+  }
+
+  private async indexOpenDocuments(): Promise<void> {
+    for (const document of this.documents.values()) {
+      if (!this.ready || this.disposed) { return; }
+      if (!document.isClosed) { await this.loadTests(this.upsertFile(document.uri), document); }
+      await setImmediate();
     }
   }
 
@@ -154,37 +257,65 @@ export class MioTestController implements vscode.Disposable {
 
   // Debounced per file: a change to one test file must not cancel a pending
   // reload of another.
-  private scheduleReload(uri: vscode.Uri): void {
-    const key = uri.toString();
+  private scheduleReload(document: vscode.TextDocument): void {
+    if (!this.ready || document.uri.scheme !== 'file') { return; }
+    const key = documentKey(document);
     const pending = this.reloadTimers.get(key);
-    if (pending !== undefined) {
-      clearTimeout(pending);
-    }
-    this.reloadTimers.set(
-      key,
-      setTimeout(() => {
-        this.reloadTimers.delete(key);
-        const item = this.upsertFile(uri);
-        void this.loadTests(item);
-      }, REFRESH_DEBOUNCE_MS),
-    );
+    if (pending) { clearTimeout(pending); }
+    const timer = setTimeout(() => {
+      this.reloadTimers.delete(key);
+      if (this.ready && !document.isClosed && this.documents.get(key) === document) {
+        const item = this.controller.items.get(key);
+        if (item) {
+          this.symbolQueue.add(document);
+          void this.drainSymbolQueue();
+        }
+      }
+    }, REFRESH_DEBOUNCE_MS);
+    timer.unref();
+    this.reloadTimers.set(key, timer);
   }
 
-  private async loadTests(item: vscode.TestItem): Promise<void> {
-    if (item.uri === undefined || !isTestFileName(item.uri.path)) {
-      return;
-    }
-    let symbols: Array<vscode.DocumentSymbol | vscode.SymbolInformation> | undefined;
+  private async drainSymbolQueue(): Promise<void> {
+    if (this.draining) { return; }
+    this.draining = true;
     try {
-      symbols = await vscode.commands.executeCommand<
-        Array<vscode.DocumentSymbol | vscode.SymbolInformation>
-      >('vscode.executeDocumentSymbolProvider', item.uri);
-    } catch {
-      symbols = undefined;
+      for (const document of this.symbolQueue) {
+        this.symbolQueue.delete(document);
+        if (!this.ready || this.disposed || document.isClosed) { continue; }
+        const item = this.controller.items.get(documentKey(document));
+        if (item) { await this.loadTests(item, document); }
+        await setImmediate();
+      }
+    } finally {
+      this.draining = false;
     }
-    if (symbols === undefined) {
-      return;
-    }
+  }
+
+  private async loadTests(item: vscode.TestItem, document: vscode.TextDocument): Promise<void> {
+    const pending = this.resolving.get(item.id);
+    if (pending) { await pending; }
+    if (!this.ready || document.isClosed || this.controller.items.get(item.id) !== item) { return; }
+    const version = document.version;
+    const server = this.server;
+    const current = this.indexed.get(document);
+    if (current?.version === version && current.server === server) { return; }
+    const active = this.resolving.get(item.id);
+    if (active) { return active; }
+    const work = timedAsync('testDocumentSymbols', async () => {
+      const symbols = await vscode.commands.executeCommand<Array<vscode.DocumentSymbol | vscode.SymbolInformation>>(
+        'vscode.executeDocumentSymbolProvider', document.uri,
+      ).then(result => result, () => undefined);
+      if (!symbols || !this.ready || document.isClosed || document.version !== version ||
+          this.server !== server || this.controller.items.get(item.id) !== item) { return; }
+      this.applySymbols(item, symbols);
+      this.indexed.set(document, { version, server });
+    }).finally(() => this.resolving.delete(item.id));
+    this.resolving.set(item.id, work);
+    await work;
+  }
+
+  private applySymbols(item: vscode.TestItem, symbols: Array<vscode.DocumentSymbol | vscode.SymbolInformation>): void {
     const found = new Map<string, vscode.Range>();
     for (const symbol of symbols) {
       if (
@@ -195,11 +326,6 @@ export class MioTestController implements vscode.Disposable {
           'selectionRange' in symbol ? symbol.selectionRange : symbol.location.range;
         found.set(symbol.name.replace(/\(.*$/u, ''), range);
       }
-    }
-    if (found.size === 0 && item.children.size > 0) {
-      // The server returned nothing (for example it is still starting); keep the
-      // tests we already know instead of dropping them.
-      return;
     }
     for (const [childId] of item.children) {
       const name = childId.slice(childId.indexOf('#') + 1);
@@ -245,7 +371,10 @@ export class MioTestController implements vscode.Disposable {
     run: vscode.TestRun,
     token: vscode.CancellationToken,
   ): Promise<void> {
-    const resolution = this.deps.cli.resolve();
+    if (!request.include) { await this.discoverFiles(); }
+    if (this.disposed || token.isCancellationRequested) { return; }
+    const resolution = await this.deps.cli.resolve();
+    if (this.disposed || token.isCancellationRequested) { return; }
     const selected = this.collect(request);
     if (resolution.kind !== 'found') {
       this.deps.cli.showProblem(resolution);
@@ -258,7 +387,8 @@ export class MioTestController implements vscode.Disposable {
     // Group by package directory. Selecting a file or the root runs the whole
     // package (the CLI filters by test name only); selecting individual tests
     // narrows the run with --run.
-    const groups = new Map<string, { whole: boolean; names: string[]; items: vscode.TestItem[] }>();
+    type TestGroup = { whole: boolean; names: string[]; items: vscode.TestItem[] };
+    const groups = new Map<string, TestGroup>();
     for (const item of selected) {
       if (item.uri === undefined) {
         continue;
@@ -275,7 +405,13 @@ export class MioTestController implements vscode.Disposable {
       groups.set(directory, group);
     }
 
-    for (const [directory, group] of groups) {
+    const scope = selected[0]?.uri;
+    const configuredJobs = vscode.workspace.getConfiguration('mio', scope).get<number>('test.jobs', 0);
+    const jobs = Number.isSafeInteger(configuredJobs) && configuredJobs > 0 ? configuredJobs
+      : groups.size > 1 && await this.supportsParallelTests(resolution.executable)
+        ? Math.min(4, availableParallelism()) : 1;
+    const pending = groups.entries();
+    const runPackage = async ([directory, group]: [string, TestGroup]): Promise<void> => {
       if (token.isCancellationRequested) {
         return;
       }
@@ -288,15 +424,19 @@ export class MioTestController implements vscode.Disposable {
       if (pattern !== undefined) {
         args.push(`--run=${pattern}`);
       }
-      args.push('--format=json');
+      const uri = group.items[0]?.uri;
+      // Each invocation tests one package. The bounded worker pool below
+      // provides package parallelism without spawning nested worker pools.
+      const groupJobs = vscode.workspace.getConfiguration('mio', uri).get<number>('test.jobs', 0);
+      args.push('--format=json', ...jobsArguments(groupJobs > 0 ? groupJobs : jobs), ...cliLocaleArguments(uri));
       this.deps.output.appendLine(`> mio ${args.join(' ')}`);
       const sample = group.items[0]?.uri?.fsPath ?? directory;
-      const bunkoRoot = findBunkoRoot(sample);
+
       let stdout: string;
       try {
         const result = await this.deps.runner.run(resolution.executable, args, {
           cwd: directory,
-          env: bunkoRoot === undefined ? undefined : { MIO_BUNKO: bunkoRoot },
+          env: await cliBunkoEnvironment(sample),
           timeoutMs: TEST_TIMEOUT_MS,
           token,
         });
@@ -306,17 +446,17 @@ export class MioTestController implements vscode.Disposable {
         stdout = result.stdout;
         run.appendOutput(stdout.replace(/\r?\n/gu, '\r\n'));
         if (result.timedOut) {
-          this.fail(run, group.items, 'mio test timed out.');
-          continue;
+          this.fail(run, group.items, t('testing.timedOut'));
+          return;
         }
         if (stdout.trim() === '') {
-          this.fail(run, group.items, result.stderr.trim() || 'mio test produced no output.');
-          continue;
+          this.fail(run, group.items, result.stderr.trim() || t('testing.noOutput'));
+          return;
         }
       } catch (error) {
         const message = error instanceof ProcessRunError ? error.message : String(error);
         this.fail(run, group.items, message);
-        continue;
+        return;
       }
       let packages: PackageResult[];
       try {
@@ -324,10 +464,26 @@ export class MioTestController implements vscode.Disposable {
       } catch (error) {
         const message = error instanceof TestReportError ? error.message : String(error);
         this.fail(run, group.items, message);
-        continue;
+        return;
       }
       this.report(run, directory, group.items, packages);
+    };
+
+    const workers = Math.min(groups.size, jobs);
+    await Promise.all(Array.from({ length: workers }, async () => {
+      for (let next = pending.next(); !next.done && !token.isCancellationRequested; next = pending.next()) {
+        await runPackage(next.value);
+      }
+    }));
+  }
+
+  private supportsParallelTests(executable: string): Promise<boolean> {
+    if (this.jobsSupport?.executable !== executable) {
+      const result = this.deps.runner.run(executable, ['help', 'test'], { timeoutMs: 3_000, maxOutputBytes: 32_768 })
+        .then(output => output.code === 0 && /--jobs\b/u.test(output.stdout), () => false);
+      this.jobsSupport = { executable, result };
     }
+    return this.jobsSupport.result;
   }
 
   private collect(request: vscode.TestRunRequest): vscode.TestItem[] {
@@ -356,11 +512,11 @@ export class MioTestController implements vscode.Disposable {
     for (const pkg of packages) {
       if (pkg.compileError !== undefined) {
         // Compilation failed: nothing ran, so this is an error, not a test failure.
-        this.fail(run, requested, `Compilation failed: ${pkg.compileError}`);
+        this.fail(run, requested, t('testing.compilationFailed', { error: pkg.compileError }));
         continue;
       }
       for (const result of pkg.tests) {
-        const uri = vscode.Uri.file(path.join(directory, result.file));
+        const uri = vscode.Uri.file(path.resolve(directory, result.file));
         const fileItem = this.upsertFile(uri);
         const item = this.ensureChild(fileItem, result.name);
         const duration = result.durationMs;
@@ -370,7 +526,7 @@ export class MioTestController implements vscode.Disposable {
           run.skipped(item);
         } else {
           const messages =
-            result.messages.length === 0 ? ['Test failed.'] : result.messages;
+            result.messages.length === 0 ? [t('testing.testFailed')] : result.messages;
           run.failed(
             item,
             messages.map((text) => {

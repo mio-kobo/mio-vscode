@@ -116,7 +116,7 @@ suite('extension manifest', () => {
   test('declares the Marketplace metadata', () => {
     assert.equal(manifest.name, 'mio-language-support');
     assert.equal(manifest.displayName, 'Mio — Programming Language Tools');
-    assert.match(manifest.version ?? '', /^\d+\.\d+\.\d+$/u);
+    assert.match(manifest.version ?? '', /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u);
     assert.equal(typeof manifest.publisher, 'string');
     assert.notEqual(manifest.publisher, '');
     assert.match(manifest.engines?.vscode ?? '', /^\^?\d+\.\d+\.\d+$/u);
@@ -129,14 +129,6 @@ suite('extension manifest', () => {
       manifest.repository?.url ?? '',
       /github\.com\/mio-kobo\/mio/u,
     );
-  });
-
-  test('contributes the .miog graph language', () => {
-    const language = manifest.contributes?.languages?.find(
-      (entry) => entry.id === 'mio-graph',
-    );
-    assert.ok(language);
-    assert.deepEqual(language?.extensions, ['.miog']);
   });
 
   test('contributes the Mio language, grammar, and snippets', () => {
@@ -185,19 +177,27 @@ suite('extension manifest', () => {
     );
   });
 
-  test('contributes the Mio commands and the Mio Graph command', () => {
+  test('contributes the Mio commands', () => {
     const commands = (manifest.contributes?.commands ?? []).map((entry) => entry.command);
     assert.deepEqual(commands.sort(), [
       'mio.buildCurrentFile',
       'mio.checkCurrentFile',
       'mio.checkFormatting',
+      'mio.disassembleMochi',
+      'mio.execMochi',
       'mio.formatDocument',
+      'mio.installCli',
+      'mio.newProject',
       'mio.openOutput',
       'mio.organizeImports',
       'mio.restartLanguageServer',
       'mio.runCurrentFile',
       'mio.showCompilerVersion',
-      'mioGraph.generateSource',
+      'mio.trace.check',
+      'mio.trace.gc',
+      'mio.trace.inspect',
+      'mio.trace.scheduler',
+      'mio.trace.stats',
     ]);
   });
 
@@ -205,6 +205,8 @@ suite('extension manifest', () => {
     const properties =
       manifest.contributes?.configuration?.properties ?? {};
     assert.deepEqual(Object.keys(properties).sort(), [
+      'mio.build.options',
+      'mio.cliLanguage',
       'mio.completion.bunkoRoots',
       'mio.completion.importPaths',
       'mio.diagnostics.enabled',
@@ -219,6 +221,8 @@ suite('extension manifest', () => {
       'mio.format.timeout',
       'mio.languageServer.enabled',
       'mio.outputDirectory',
+      'mio.run.options',
+      'mio.test.jobs',
     ]);
     assert.equal(
       (properties['mio.languageServer.enabled'] as { default?: boolean })
@@ -254,17 +258,23 @@ suite('extension manifest', () => {
     );
   });
 
-  test('resolves every NLS placeholder in both locale files', () => {
+  test('resolves every NLS placeholder in all locale files', () => {
     const keys = new Set<string>();
     collectNlsKeys(manifest, keys);
     assert.ok(keys.size > 0);
-    const english = readJson<Record<string, string>>('package.nls.json');
-    const chinese = readJson<Record<string, string>>(
-      'package.nls.zh-cn.json',
-    );
+    const locales = [
+      { name: 'en', data: readJson<Record<string, string>>('package.nls.json') },
+      { name: 'zh-cn', data: readJson<Record<string, string>>('package.nls.zh-cn.json') },
+      { name: 'ja', data: readJson<Record<string, string>>('package.nls.ja.json') },
+    ];
     for (const key of keys) {
-      assert.equal(typeof english[key], 'string', `missing en NLS key ${key}`);
-      assert.equal(typeof chinese[key], 'string', `missing zh NLS key ${key}`);
+      for (const locale of locales) {
+        assert.equal(
+          typeof locale.data[key],
+          'string',
+          `missing ${locale.name} NLS key ${key}`,
+        );
+      }
     }
   });
 

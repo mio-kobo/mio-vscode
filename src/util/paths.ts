@@ -1,6 +1,7 @@
-import * as fs from 'node:fs';
+import { stat } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { timed, timedAsync } from '../editor/performance';
 
 // 展开用户目录，便于在设置中填写 ~/bin/mio。
 export function expandHome(value: string, homeDir: string = os.homedir()): string {
@@ -13,53 +14,47 @@ export function expandHome(value: string, homeDir: string = os.homedir()): strin
   return value;
 }
 
-export function isDirectory(value: string): boolean {
-  try {
-    return fs.statSync(value).isDirectory();
-  } catch {
-    return false;
-  }
+const BUNKO_CACHE_SIZE = 128;
+const BUNKO_CACHE_TTL_MS = 10_000;
+const bunkoCache = new Map<string, { expires: number; result: Promise<string | undefined> }>();
+
+async function isDirectory(value: string): Promise<boolean> {
+  return stat(value).then(result => result.isDirectory(), () => false);
 }
 
-export function isFile(value: string): boolean {
-  try {
-    return fs.statSync(value).isFile();
-  } catch {
-    return false;
-  }
-}
-
-export function isExecutable(value: string): boolean {
-  try {
-    fs.accessSync(value, fs.constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// 与 CLI 的 bunkoRoot 保持一致：优先 MIO_BUNKO，然后从源文件向上查找 bunko/。
+// Cache both hits and misses, including concurrent requests. The TTL covers
+// directory creation and removal outside the workspace and on remote mounts.
 export function findBunkoRoot(
   filePath: string,
   env: NodeJS.ProcessEnv = process.env,
-): string | undefined {
+): Promise<string | undefined> {
+  const directory = path.dirname(path.resolve(filePath));
   const configured = env.MIO_BUNKO?.trim();
-  if (configured && isDirectory(configured)) {
-    return configured;
+  const key = `${directory}\0${configured ?? ''}\0${configured ? path.resolve(configured) : ''}`;
+  const cached = bunkoCache.get(key);
+  bunkoCache.delete(key);
+  if (cached && cached.expires > Date.now()) {
+    bunkoCache.set(key, cached);
+    return timed('bunkoCacheHit', () => cached.result);
   }
-
-  let current = path.dirname(path.resolve(filePath));
-  for (;;) {
-    const candidate = path.join(current, 'bunko');
-    if (isDirectory(candidate)) {
-      return candidate;
+  const result = timedAsync('bunkoFilesystemLookup', async () => {
+    if (configured && await isDirectory(configured)) { return configured; }
+    for (let current = directory; ; current = path.dirname(current)) {
+      const candidate = path.join(current, 'bunko');
+      if (await isDirectory(candidate)) { return candidate; }
+      if (path.dirname(current) === current) { return undefined; }
     }
-    const parent = path.dirname(current);
-    if (parent === current) {
-      return undefined;
-    }
-    current = parent;
+  });
+  if (bunkoCache.size >= BUNKO_CACHE_SIZE) {
+    const oldest = bunkoCache.keys().next();
+    if (!oldest.done) { bunkoCache.delete(oldest.value); }
   }
+  bunkoCache.set(key, { result, expires: Infinity });
+  void result.then(() => {
+    const entry = bunkoCache.get(key);
+    if (entry?.result === result) { entry.expires = Date.now() + BUNKO_CACHE_TTL_MS; }
+  });
+  return result;
 }
 
 export interface BuildOutput {
@@ -72,6 +67,7 @@ export function resolveBuildOutput(
   sourcePath: string,
   configuredDirectory: string,
   workspaceFolder: string | undefined,
+  suffix = '.mochi',
 ): BuildOutput {
   const directory = path.dirname(sourcePath);
   const baseName = path.basename(sourcePath, path.extname(sourcePath));
@@ -80,7 +76,7 @@ export function resolveBuildOutput(
   if (configured === '') {
     return {
       outputDirectory: directory,
-      outputPath: path.join(directory, `${baseName}.mochi`),
+      outputPath: path.join(directory, `${baseName}${suffix}`),
     };
   }
 
@@ -94,7 +90,7 @@ export function resolveBuildOutput(
 
   return {
     outputDirectory,
-    outputPath: path.join(outputDirectory, `${baseName}.mochi`),
+    outputPath: path.join(outputDirectory, `${baseName}${suffix}`),
   };
 }
 

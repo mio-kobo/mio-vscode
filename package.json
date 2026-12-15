@@ -2,7 +2,7 @@
   "name": "mio-language-support",
   "displayName": "Mio — Programming Language Tools",
   "description": "Mio programming language support: syntax highlighting, snippets, compiler diagnostics, and CLI integration.",
-  "version": "0.3.2",
+  "version": "0.7.0-dev",
   "publisher": "exmikupro",
   "license": "MIT",
   "engines": {
@@ -12,7 +12,10 @@
     "untrustedWorkspaces": {
       "supported": "limited",
       "description": "%mio.workspaceTrust.description%",
-      "restrictedConfigurations": ["mio.executablePath", "mio.format.executable"]
+      "restrictedConfigurations": [
+        "mio.executablePath",
+        "mio.format.executable"
+      ]
     }
   },
   "categories": [
@@ -41,15 +44,14 @@
   "activationEvents": [
     "onLanguage:mio",
     "onLanguage:mio-test",
-    "onLanguage:mio-graph",
+    "onTaskType:mio",
     "workspaceContains:**/*_test.mio",
     "onCommand:mio.checkCurrentFile",
     "onCommand:mio.runCurrentFile",
     "onCommand:mio.buildCurrentFile",
     "onCommand:mio.showCompilerVersion",
     "onCommand:mio.openOutput",
-    "onCommand:mio.restartLanguageServer",
-    "onCommand:mioGraph.generateSource"
+    "onCommand:mio.restartLanguageServer"
   ],
   "contributes": {
     "configurationDefaults": {
@@ -90,16 +92,6 @@
         }
       },
       {
-        "id": "mio-graph",
-        "aliases": [
-          "Mio Graph",
-          "miograph"
-        ],
-        "extensions": [
-          ".miog"
-        ]
-      },
-      {
         "id": "mochi",
         "aliases": [
           "Mochi",
@@ -111,6 +103,20 @@
         "icon": {
           "light": "./assets/mochi-file.png",
           "dark": "./assets/mochi-file.png"
+        }
+      },
+      {
+        "id": "mttd",
+        "aliases": [
+          "MTTD",
+          "mttd"
+        ],
+        "extensions": [
+          ".mttd"
+        ],
+        "icon": {
+          "light": "./assets/mttd-file.png",
+          "dark": "./assets/mttd-file.png"
         }
       }
     ],
@@ -146,6 +152,149 @@
     "configuration": {
       "title": "%mio.configuration.title%",
       "properties": {
+        "mio.cliLanguage": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "description": "%mio.configuration.cliLanguage.description%"
+        },
+        "mio.test.jobs": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "scope": "resource",
+          "description": "%mio.configuration.test.jobs.description%"
+        },
+        "mio.run.options": {
+          "type": "object",
+          "default": {},
+          "description": "%mio.configuration.run.options.description%",
+          "properties": {
+            "record": {
+              "type": [
+                "boolean",
+                "string"
+              ]
+            },
+            "recordMemory": {
+              "type": "boolean"
+            },
+            "gcStress": {
+              "type": "boolean"
+            },
+            "target": {
+              "type": "string",
+              "enum": [
+                "darwin-arm64",
+                "darwin-amd64",
+                "linux-arm64",
+                "linux-amd64",
+                "windows-arm64",
+                "windows-amd64"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "scope": "resource"
+        },
+        "mio.build.options": {
+          "type": "object",
+          "default": {},
+          "description": "%mio.configuration.build.options.description%",
+          "properties": {
+            "record": {
+              "type": [
+                "boolean",
+                "string"
+              ]
+            },
+            "recordMemory": {
+              "type": "boolean"
+            },
+            "gcStress": {
+              "type": "boolean"
+            },
+            "target": {
+              "type": "string",
+              "enum": [
+                "darwin-arm64",
+                "darwin-amd64",
+                "linux-arm64",
+                "linux-amd64",
+                "windows-arm64",
+                "windows-amd64"
+              ]
+            },
+            "observe": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "exe",
+                "dylib"
+              ]
+            },
+            "shared": {
+              "type": "boolean"
+            },
+            "linker": {
+              "type": "string"
+            },
+            "emit": {
+              "type": "string",
+              "enum": [
+                "mochi",
+                "dll",
+                "object"
+              ]
+            },
+            "export": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "link": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "libraryPath": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "library": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "frameworkPath": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "framework": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "rpath": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "scope": "resource"
+        },
         "mio.executablePath": {
           "type": "string",
           "default": "",
@@ -233,7 +382,192 @@
         }
       }
     },
+    "taskDefinitions": [
+      {
+        "type": "mio",
+        "when": "isWorkspaceTrusted",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "check",
+              "run",
+              "build",
+              "test"
+            ],
+            "description": "%mio.task.command.description%"
+          },
+          "target": {
+            "type": "string",
+            "description": "%mio.task.target.description%"
+          },
+          "options": {
+            "type": "object",
+            "description": "%mio.configuration.build.options.description%",
+            "properties": {
+              "record": {
+                "type": [
+                  "boolean",
+                  "string"
+                ]
+              },
+              "recordMemory": {
+                "type": "boolean"
+              },
+              "gcStress": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string",
+                "enum": [
+                  "darwin-arm64",
+                  "darwin-amd64",
+                  "linux-arm64",
+                  "linux-amd64",
+                  "windows-arm64",
+                  "windows-amd64"
+                ]
+              },
+              "observe": {
+                "type": "boolean"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "exe",
+                  "dylib"
+                ]
+              },
+              "shared": {
+                "type": "boolean"
+              },
+              "linker": {
+                "type": "string"
+              },
+              "emit": {
+                "type": "string",
+                "enum": [
+                  "mochi",
+                  "dll",
+                  "object"
+                ]
+              },
+              "export": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "link": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "libraryPath": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "library": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "frameworkPath": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "framework": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "rpath": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "jobs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "%mio.task.jobs.description%"
+          },
+          "output": {
+            "type": "string",
+            "description": "%mio.task.output.description%"
+          }
+        }
+      }
+    ],
     "commands": [
+      {
+        "command": "mio.trace.stats",
+        "title": "%mio.command.trace.stats.title%",
+        "category": "Mio",
+        "enablement": "resourceLangId == mttd && resourceScheme == file",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "mio.trace.inspect",
+        "title": "%mio.command.trace.inspect.title%",
+        "category": "Mio",
+        "enablement": "resourceLangId == mttd && resourceScheme == file"
+      },
+      {
+        "command": "mio.trace.check",
+        "title": "%mio.command.trace.check.title%",
+        "category": "Mio",
+        "enablement": "resourceLangId == mttd && resourceScheme == file"
+      },
+      {
+        "command": "mio.trace.gc",
+        "title": "%mio.command.trace.gc.title%",
+        "category": "Mio",
+        "enablement": "resourceLangId == mttd && resourceScheme == file"
+      },
+      {
+        "command": "mio.trace.scheduler",
+        "title": "%mio.command.trace.scheduler.title%",
+        "category": "Mio",
+        "enablement": "resourceLangId == mttd && resourceScheme == file"
+      },
+      {
+        "command": "mio.execMochi",
+        "title": "%mio.command.execMochi.title%",
+        "category": "Mio",
+        "enablement": "resourceLangId == mochi && resourceScheme == file",
+        "icon": "$(play)"
+      },
+      {
+        "command": "mio.disassembleMochi",
+        "title": "%mio.command.disassembleMochi.title%",
+        "category": "Mio",
+        "enablement": "resourceLangId == mochi && resourceScheme == file",
+        "icon": "$(list-flat)"
+      },
+      {
+        "command": "mio.installCli",
+        "title": "%mio.command.installCli.title%",
+        "category": "Mio"
+      },
+      {
+        "command": "mio.newProject",
+        "title": "%mio.command.newProject.title%",
+        "category": "Mio"
+      },
       {
         "command": "mio.checkCurrentFile",
         "title": "%mio.command.check.title%",
@@ -243,12 +577,14 @@
       {
         "command": "mio.runCurrentFile",
         "title": "%mio.command.run.title%",
+        "icon": "$(play)",
         "category": "Mio",
         "enablement": "(editorLangId == mio || editorLangId == mio-test)"
       },
       {
         "command": "mio.buildCurrentFile",
         "title": "%mio.command.build.title%",
+        "icon": "$(tools)",
         "category": "Mio",
         "enablement": "(editorLangId == mio || editorLangId == mio-test)"
       },
@@ -266,12 +602,6 @@
         "command": "mio.restartLanguageServer",
         "title": "%mio.command.restartLanguageServer.title%",
         "category": "Mio"
-      },
-      {
-        "command": "mioGraph.generateSource",
-        "title": "%mio.command.graph.generate.title%",
-        "category": "Mio Graph",
-        "enablement": "editorLangId == mio-graph"
       },
       {
         "command": "mio.formatDocument",
@@ -293,7 +623,68 @@
       }
     ],
     "menus": {
+      "editor/title": [
+        {
+          "command": "mio.trace.stats",
+          "when": "resourceLangId == mttd && resourceScheme == file",
+          "group": "navigation@1"
+        },
+        {
+          "command": "mio.execMochi",
+          "when": "resourceLangId == mochi && resourceScheme == file",
+          "group": "navigation@2"
+        },
+        {
+          "command": "mio.disassembleMochi",
+          "when": "resourceLangId == mochi && resourceScheme == file",
+          "group": "navigation@3"
+        },
+        {
+          "command": "mio.runCurrentFile",
+          "when": "(editorLangId == mio || editorLangId == mio-test) && resourceScheme == file",
+          "group": "navigation@1"
+        },
+        {
+          "command": "mio.buildCurrentFile",
+          "when": "(editorLangId == mio || editorLangId == mio-test) && resourceScheme == file",
+          "group": "navigation@2"
+        }
+      ],
       "commandPalette": [
+        {
+          "command": "mio.trace.stats",
+          "when": "resourceLangId == mttd && resourceScheme == file"
+        },
+        {
+          "command": "mio.trace.inspect",
+          "when": "resourceLangId == mttd && resourceScheme == file"
+        },
+        {
+          "command": "mio.trace.check",
+          "when": "resourceLangId == mttd && resourceScheme == file"
+        },
+        {
+          "command": "mio.trace.gc",
+          "when": "resourceLangId == mttd && resourceScheme == file"
+        },
+        {
+          "command": "mio.trace.scheduler",
+          "when": "resourceLangId == mttd && resourceScheme == file"
+        },
+        {
+          "command": "mio.execMochi",
+          "when": "resourceLangId == mochi && resourceScheme == file"
+        },
+        {
+          "command": "mio.disassembleMochi",
+          "when": "resourceLangId == mochi && resourceScheme == file"
+        },
+        {
+          "command": "mio.installCli"
+        },
+        {
+          "command": "mio.newProject"
+        },
         {
           "command": "mio.checkCurrentFile",
           "when": "(editorLangId == mio || editorLangId == mio-test)"
@@ -316,10 +707,6 @@
           "command": "mio.restartLanguageServer"
         },
         {
-          "command": "mioGraph.generateSource",
-          "when": "editorLangId == mio-graph"
-        },
-        {
           "command": "mio.formatDocument",
           "when": "(editorLangId == mio || editorLangId == mio-test)"
         },
@@ -332,7 +719,79 @@
           "when": "(editorLangId == mio || editorLangId == mio-test)"
         }
       ],
+      "explorer/context": [
+        {
+          "command": "mio.trace.stats",
+          "when": "resourceLangId == mttd && resourceScheme == file",
+          "group": "mio@1"
+        },
+        {
+          "command": "mio.trace.inspect",
+          "when": "resourceLangId == mttd && resourceScheme == file",
+          "group": "mio@2"
+        },
+        {
+          "command": "mio.trace.check",
+          "when": "resourceLangId == mttd && resourceScheme == file",
+          "group": "mio@3"
+        },
+        {
+          "command": "mio.trace.gc",
+          "when": "resourceLangId == mttd && resourceScheme == file",
+          "group": "mio@4"
+        },
+        {
+          "command": "mio.trace.scheduler",
+          "when": "resourceLangId == mttd && resourceScheme == file",
+          "group": "mio@5"
+        },
+        {
+          "command": "mio.execMochi",
+          "when": "resourceLangId == mochi && resourceScheme == file",
+          "group": "mio@6"
+        },
+        {
+          "command": "mio.disassembleMochi",
+          "when": "resourceLangId == mochi && resourceScheme == file",
+          "group": "mio@7"
+        }
+      ],
       "editor/context": [
+        {
+          "command": "mio.trace.stats",
+          "when": "resourceLangId == mttd && resourceScheme == file",
+          "group": "mio@1"
+        },
+        {
+          "command": "mio.trace.inspect",
+          "when": "resourceLangId == mttd && resourceScheme == file",
+          "group": "mio@2"
+        },
+        {
+          "command": "mio.trace.check",
+          "when": "resourceLangId == mttd && resourceScheme == file",
+          "group": "mio@3"
+        },
+        {
+          "command": "mio.trace.gc",
+          "when": "resourceLangId == mttd && resourceScheme == file",
+          "group": "mio@4"
+        },
+        {
+          "command": "mio.trace.scheduler",
+          "when": "resourceLangId == mttd && resourceScheme == file",
+          "group": "mio@5"
+        },
+        {
+          "command": "mio.execMochi",
+          "when": "resourceLangId == mochi && resourceScheme == file",
+          "group": "mio@6"
+        },
+        {
+          "command": "mio.disassembleMochi",
+          "when": "resourceLangId == mochi && resourceScheme == file",
+          "group": "mio@7"
+        },
         {
           "command": "mio.checkCurrentFile",
           "when": "(editorLangId == mio || editorLangId == mio-test)",
@@ -347,11 +806,6 @@
           "command": "mio.buildCurrentFile",
           "when": "(editorLangId == mio || editorLangId == mio-test)",
           "group": "mio@3"
-        },
-        {
-          "command": "mioGraph.generateSource",
-          "when": "editorLangId == mio-graph",
-          "group": "mio@4"
         }
       ]
     },
@@ -385,7 +839,6 @@
     "@typescript-eslint/parser": "^8.20.0",
     "@vscode/test-electron": "^3.0.0",
     "@vscode/vsce": "4.1.0",
-    "adm-zip": "^0.5.16",
     "eslint": "^9.18.0",
     "globals": "^15.14.0",
     "mocha": "^11.1.0",
@@ -394,6 +847,8 @@
     "vscode-textmate": "^9.2.0"
   },
   "dependencies": {
+    "adm-zip": "^0.5.16",
+    "tar": "7.5.24",
     "vscode-languageclient": "^9.0.1"
   }
 }

@@ -4,6 +4,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import * as vscode from 'vscode';
+import { completionContext } from '../../editor/completionContext';
+import { MioFoldingRangeProvider } from '../../editor/foldingProvider';
+import { findBunkoRoot } from '../../util/paths';
 import type { MioExtensionApi } from '../../extension';
 
 function summary(values: number[]): object {
@@ -29,6 +32,8 @@ suite('Editing performance', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mio-bench-'));
     const rows: object[] = [];
     const editing = fs.existsSync(path.resolve(__dirname, '../../editor/completionProvider.js')) ? await import('../../editor/completionProvider') : undefined;
+    const foldProvider = new MioFoldingRangeProvider();
+    const cancellation = new vscode.CancellationTokenSource();
     const instrumentation = fs.existsSync(path.resolve(__dirname, '../../editor/performance.js')) ? await import('../../editor/performance') : undefined;
     const local = editing ? new editing.MioCompletionProvider() : undefined;
     try {
@@ -77,10 +82,37 @@ suite('Editing performance', () => {
         rows.push({ operation: 'unsaved edit to LSP diagnostic (5ms polling)', lines, ...summary(diagnostics) });
         await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
       }
+      const bigUri = vscode.Uri.file(path.join(directory, 'large.mio'));
+      const content = Array.from({ length: 1500 }, (_, index) => `waza f${index}() -> unit {\n  chant(42);\n  cha\n}\n`).join('');
+      fs.writeFileSync(bigUri.fsPath, content);
+      const big = await vscode.workspace.openTextDocument(bigUri);
+      const positions = Array.from({ length: 8 }, (_, index) => new vscode.Position(5502 + 4 * index, 5));
+      const settings = { smartSnippets: true, autoInsertParentheses: true };
+      for (const position of positions) { assert.equal(completionContext(big, position, settings).candidates[0]?.label, 'chant'); }
+      const ranges = await foldProvider.provideFoldingRanges(big, {}, cancellation.token);
+      assert.equal(ranges?.length, 1500);
+      const nested = path.join(directory, 'a/b/c/d/e/f/g/main.mio');
+      const bunko = path.join(directory, 'bunko');
+      fs.mkdirSync(bunko);
+      assert.equal(await findBunkoRoot(nested, {}), bunko);
+
+      const measure = async (operation: string, invoke: (index: number) => unknown): Promise<void> => {
+        const values: number[] = [];
+        for (let index = 0; index < 200; index++) {
+          const start = performance.now();
+          await invoke(index);
+          values.push(performance.now() - start);
+        }
+        rows.push({ operation, lines: 6000, ...summary(values) });
+      };
+      await measure('folding cached', () => foldProvider.provideFoldingRanges(big, {}, cancellation.token));
+      await measure('completion context cycling through 8 positions', index => completionContext(big, positions[index % positions.length], settings));
+      await measure('Bunko directory cached', () => findBunkoRoot(nested, {}));
       const result = { platform: `${os.platform()} ${os.arch()} ${os.release()}`, vscode: vscode.version, node: process.version, extensionInstrumentation: Object.fromEntries([...(instrumentation?.editingTimings ?? [])].map(([key, values]) => [key, summary(values)])), lsp: api.getLanguageServerState(), rows };
       console.log('MIO_BENCHMARK ' + JSON.stringify(result));
       fs.writeFileSync(path.join(process.env.MIO_TEST_PLUGIN_ROOT!, '.test-tmp', `benchmark-${process.env.MIO_BENCHMARK}.json`), JSON.stringify(result, null, 2));
     } finally {
+      cancellation.dispose();
       local?.dispose();
       fs.rmSync(directory, { recursive: true, force: true });
     }

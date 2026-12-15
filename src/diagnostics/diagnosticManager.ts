@@ -1,3 +1,6 @@
+import { documentKey } from '../editor/documentCache';
+import type { MioTextTabs } from '../editor/textTabs';
+import { cliLocaleArguments } from '../cli/workspaceOptions';
 import * as vscode from 'vscode';
 import { runMioCheck, type CheckResult } from '../cli/checkRunner';
 import { MioCliService } from '../cli/cliService';
@@ -9,16 +12,17 @@ import {
   toDiagnosticRange,
 } from '../cli/diagnostics';
 import type { ProcessRunner } from '../cli/processRunner';
+import { t } from '../i18n';
 import { findBunkoRoot } from '../util/paths';
 
 const DEBOUNCE_MS = 350;
+const MAX_AUTOMATIC_CHECKS = 2;
 
 function isMioDocument(document: vscode.TextDocument): boolean {
   return document.languageId === 'mio' || document.languageId === 'mio-test';
 }
 
 interface Job {
-  generation: number;
   tokenSource: vscode.CancellationTokenSource;
 }
 
@@ -26,6 +30,7 @@ export interface DiagnosticManagerOptions {
   output: vscode.OutputChannel;
   runner: ProcessRunner;
   cli: MioCliService;
+  tabs?: MioTextTabs;
 }
 
 // 管理保存后检查、手动检查、旧进程取消和 Diagnostics 生命周期。
@@ -34,8 +39,9 @@ export class MioDiagnosticManager implements vscode.Disposable {
     vscode.languages.createDiagnosticCollection('mio');
   private readonly jobs = new Map<string, Job>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
-  private readonly generations = new Map<string, number>();
-  private readonly closedTabs = new Set<string>();
+  private readonly queued = new Map<string, vscode.TextDocument>();
+  private automaticChecks = 0;
+  private pumping = false;
   private disposed = false;
   private fallbackEnabled = true;
 
@@ -54,35 +60,30 @@ export class MioDiagnosticManager implements vscode.Disposable {
   async checkNow(document: vscode.TextDocument): Promise<boolean> {
     if (!this.fallbackEnabled) {
       void vscode.window.showInformationMessage(
-        'Mio diagnostics are provided by the Mio language server.',
+        t('diagnostics.providedByLsp'),
       );
       return true;
     }
-    const key = document.uri.toString();
+    const key = documentKey(document);
     this.clearTimer(key);
     this.cancelJob(key);
     return this.run(document, true);
   }
 
   onDidChange(document: vscode.TextDocument): void {
-    if (!isMioDocument(document)) { return; }
-    const key = document.uri.toString();
+    if (!this.fallbackEnabled || !isMioDocument(document)) { return; }
+    const key = documentKey(document);
     this.clearTimer(key);
     this.cancelJob(key);
-    this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
-    this.collection.delete(document.uri);
+    if (this.collection.has(document.uri)) { this.collection.delete(document.uri); }
   }
 
-  onDidCloseTab(uri: vscode.Uri): void {
-    this.closedTabs.add(uri.toString());
-    this.clearDocument(uri);
+  onDidCloseTab(uri: vscode.Uri, key: string): void {
+    this.clearDocument(uri, key);
   }
-
-  onDidOpenTab(uri: vscode.Uri): void { this.closedTabs.delete(uri.toString()); }
 
   onDidClose(document: vscode.TextDocument): void {
-    this.closedTabs.delete(document.uri.toString());
-    this.clearDocument(document.uri);
+    this.clearDocument(document.uri, documentKey(document));
   }
 
   get diagnosticsOwner(): 'cli' | 'lsp' {
@@ -99,55 +100,40 @@ export class MioDiagnosticManager implements vscode.Disposable {
       this.clearAllTimers();
       this.cancelAllJobs();
       this.collection.clear();
-      this.generations.clear();
       return;
     }
+    if (!this.enabled || !this.onSave) { return; }
     for (const document of vscode.workspace.textDocuments) {
-      if (isMioDocument(document) && document.uri.scheme === 'file') {
+      if (this.shouldSchedule(document)) {
         this.schedule(document);
       }
     }
   }
 
   // 关闭文件、清理测试资源和工作区切换共用同一条释放路径。
-  clearDocument(uri: vscode.Uri): void {
-    const key = uri.toString();
+  clearDocument(uri: vscode.Uri, key = uri.toString()): void {
     this.clearTimer(key);
     this.cancelJob(key);
-    this.collection.delete(uri);
-    this.generations.delete(key);
+    if (this.collection.has(uri)) { this.collection.delete(uri); }
   }
 
   onConfigurationChanged(): void {
     this.clearAllTimers();
     this.cancelAllJobs();
     this.collection.clear();
-    this.generations.clear();
     // Re-check what a save would check, so diagnostics do not stay missing
     // until the next save. Dirty buffers keep the edit-clears/save-rechecks
     // policy and are not checked here.
     if (this.fallbackEnabled && this.enabled && this.onSave) {
-      // Only files the user has open in a tab; background documents (for
-      // example ones opened for test discovery) are not checked in bulk.
-      const inTabs = new Set<string>();
-      for (const group of vscode.window.tabGroups.all) {
-        for (const tab of group.tabs) {
-          if (tab.input instanceof vscode.TabInputText) {
-            inTabs.add(tab.input.uri.toString());
-          }
-        }
-      }
       for (const document of vscode.workspace.textDocuments) {
-        if (
-          isMioDocument(document) &&
-          document.uri.scheme === 'file' &&
-          !document.isDirty &&
-          inTabs.has(document.uri.toString())
-        ) {
-          this.schedule(document);
-        }
+        if (this.shouldSchedule(document)) { this.schedule(document); }
       }
     }
+  }
+
+  private shouldSchedule(document: vscode.TextDocument): boolean {
+    return isMioDocument(document) && document.uri.scheme === 'file' &&
+      !document.isDirty && (this.options.tabs?.has(documentKey(document)) ?? true);
   }
 
   dispose(): void {
@@ -158,8 +144,6 @@ export class MioDiagnosticManager implements vscode.Disposable {
     this.clearAllTimers();
     this.cancelAllJobs();
     this.collection.dispose();
-    this.closedTabs.clear();
-    this.generations.clear();
   }
 
   private get enabled(): boolean {
@@ -175,19 +159,39 @@ export class MioDiagnosticManager implements vscode.Disposable {
   }
 
   private schedule(document: vscode.TextDocument): void {
-    const key = document.uri.toString();
+    const key = documentKey(document);
+    if (this.options.tabs && !this.options.tabs.has(key)) { return; }
     this.clearTimer(key);
     const timer = setTimeout(() => {
       this.timers.delete(key);
-      void this.run(document, false).catch((error: unknown) => {
-        this.reportUnexpected(error);
-      });
+      this.queued.set(key, document);
+      this.pumpChecks();
     }, DEBOUNCE_MS);
     timer.unref();
     this.timers.set(key, timer);
   }
 
+  private pumpChecks(): void {
+    if (this.pumping || this.disposed || this.queued.size === 0 || this.automaticChecks >= MAX_AUTOMATIC_CHECKS) { return; }
+    this.pumping = true;
+    setImmediate(() => {
+      this.pumping = false;
+      while (!this.disposed && this.automaticChecks < MAX_AUTOMATIC_CHECKS) {
+        const next = this.queued.entries().next();
+        if (next.done) { return; }
+        const [key, document] = next.value;
+        this.queued.delete(key);
+        this.automaticChecks++;
+        void this.run(document, false).catch(error => this.reportUnexpected(error)).finally(() => {
+          this.automaticChecks--;
+          this.pumpChecks();
+        });
+      }
+    }).unref();
+  }
+
   private clearTimer(key: string): void {
+    this.queued.delete(key);
     const timer = this.timers.get(key);
     if (timer !== undefined) {
       clearTimeout(timer);
@@ -200,6 +204,7 @@ export class MioDiagnosticManager implements vscode.Disposable {
       clearTimeout(timer);
     }
     this.timers.clear();
+    this.queued.clear();
   }
 
   private cancelJob(key: string): void {
@@ -222,19 +227,17 @@ export class MioDiagnosticManager implements vscode.Disposable {
     document: vscode.TextDocument,
     notify: boolean,
   ): Promise<boolean> {
-    if (this.disposed || document.isClosed || this.closedTabs.has(document.uri.toString()) || !this.fallbackEnabled) {
+    if (this.disposed || document.isClosed || (this.options.tabs && !this.options.tabs.has(documentKey(document))) || !this.fallbackEnabled) {
       return false;
     }
     const version = document.version;
-    const key = document.uri.toString();
-    const generation = (this.generations.get(key) ?? 0) + 1;
-    this.generations.set(key, generation);
+    const key = documentKey(document);
     this.cancelJob(key);
 
     if (!isMioDocument(document) || document.uri.scheme !== 'file') {
       if (notify) {
         void vscode.window.showWarningMessage(
-          'Save this file as a .mio file before running Mio check.',
+          t('commands.saveBeforeCheck'),
         );
       }
       return false;
@@ -245,40 +248,37 @@ export class MioDiagnosticManager implements vscode.Disposable {
       return false;
     }
 
-    const resolution = this.options.cli.resolve();
-    if (resolution.kind !== 'found') {
-      if (notify) {
-        this.options.cli.showProblem(resolution);
-      } else {
-        this.options.output.appendLine(`[check] ${resolution.message}`);
-      }
-      this.collection.delete(document.uri);
-      return false;
-    }
-
     const tokenSource = new vscode.CancellationTokenSource();
-    this.jobs.set(key, { generation, tokenSource });
-    this.options.output.appendLine(
-      `[check] ${document.uri.fsPath}${document.isDirty ? ' (unsaved buffer)' : ''}`,
-    );
+    const job = { tokenSource };
+    this.jobs.set(key, job);
+    const current = (): boolean => !this.disposed && this.fallbackEnabled && !document.isClosed &&
+      document.version === version && this.jobs.get(key) === job && !tokenSource.token.isCancellationRequested;
 
     try {
+      const resolution = await this.options.cli.resolve();
+      if (!current()) { return false; }
+      if (resolution.kind !== 'found') {
+        if (notify) { this.options.cli.showProblem(resolution); }
+        this.collection.delete(document.uri);
+        return false;
+      }
+      const bunkoRoot = await findBunkoRoot(document.uri.fsPath);
+      if (!current()) { return false; }
+
+      const dirty = document.isDirty;
+      this.options.output.appendLine(`[check] ${document.uri.fsPath}${dirty ? ' (unsaved buffer)' : ''}`);
       const result = await runMioCheck({
         runner: this.options.runner,
         executable: resolution.executable,
         filePath: document.uri.fsPath,
-        documentText: document.getText(),
-        useTempPackage: document.isDirty,
-        bunkoRoot: findBunkoRoot(document.uri.fsPath),
+        ...(dirty ? { useTempPackage: true, documentText: document.getText() } : { useTempPackage: false }),
+        bunkoRoot,
+        localeArgs: cliLocaleArguments(document.uri),
         token: tokenSource.token,
       });
-
-      if (this.disposed || document.isClosed || document.version !== version || tokenSource.token.isCancellationRequested || !this.fallbackEnabled || this.generations.get(key) !== generation) {
-        return false;
-      }
-      this.jobs.delete(key);
-      return this.applyResult(document, result, notify);
+      return current() && this.applyResult(document, result, notify);
     } finally {
+      if (this.jobs.get(key) === job) { this.jobs.delete(key); }
       tokenSource.dispose();
     }
   }
@@ -293,7 +293,7 @@ export class MioDiagnosticManager implements vscode.Disposable {
         this.collection.delete(document.uri);
         this.options.output.appendLine('[check] passed');
         if (notify) {
-          void vscode.window.showInformationMessage('Mio check passed.');
+          void vscode.window.showInformationMessage(t('diagnostics.passed'));
         }
         return true;
 
@@ -311,12 +311,15 @@ export class MioDiagnosticManager implements vscode.Disposable {
             (diagnostic) =>
               diagnostic.severity === vscode.DiagnosticSeverity.Error,
           );
-          const message = `Mio check found ${diagnostics.length} problem(s).`;
+          const message = t('diagnostics.foundProblems', {
+            count: diagnostics.length,
+          });
           if (hasError) {
+            const openOutputLabel = t('common.openOutput');
             void vscode.window
-              .showErrorMessage(message, 'Open Output')
+              .showErrorMessage(message, openOutputLabel)
               .then((choice) => {
-                if (choice === 'Open Output') {
+                if (choice === openOutputLabel) {
                   this.options.output.show(true);
                 }
               });
@@ -330,7 +333,7 @@ export class MioDiagnosticManager implements vscode.Disposable {
       case 'failed': {
         this.collection.set(document.uri, [
           this.fallbackDiagnostic(
-            result.message ?? 'Mio check failed.',
+            result.message ?? t('diagnostics.checkFailed'),
           ),
         ]);
         this.options.output.appendLine(
@@ -340,13 +343,14 @@ export class MioDiagnosticManager implements vscode.Disposable {
           this.options.output.appendLine(result.stderr.trim());
         }
         if (notify) {
+          const openOutputLabel = t('common.openOutput');
           void vscode.window
             .showErrorMessage(
-              result.message ?? 'Mio check failed.',
-              'Open Output',
+              result.message ?? t('diagnostics.checkFailed'),
+              openOutputLabel,
             )
             .then((choice) => {
-              if (choice === 'Open Output') {
+              if (choice === openOutputLabel) {
                 this.options.output.show(true);
               }
             });
@@ -363,13 +367,14 @@ export class MioDiagnosticManager implements vscode.Disposable {
           this.options.output.appendLine(result.stderr.trim());
         }
         if (notify) {
+          const openOutputLabel = t('common.openOutput');
           void vscode.window
             .showErrorMessage(
-              result.message ?? 'Unable to run Mio.',
-              'Open Output',
+              result.message ?? t('diagnostics.unableToRun'),
+              openOutputLabel,
             )
             .then((choice) => {
-              if (choice === 'Open Output') {
+              if (choice === openOutputLabel) {
                 this.options.output.show(true);
               }
             });

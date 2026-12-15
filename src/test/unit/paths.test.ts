@@ -23,17 +23,17 @@ suite('path helpers', () => {
     fs.rmSync(temporaryRoot, { recursive: true, force: true });
   });
 
-  test('finds the nearest bunko directory above a source file', () => {
+  test('finds the nearest bunko directory above a source file', async () => {
     const bunko = path.join(temporaryRoot, 'bunko');
     const source = path.join(temporaryRoot, 'src', 'deep', 'main.mio');
     fs.mkdirSync(bunko, { recursive: true });
     fs.mkdirSync(path.dirname(source), { recursive: true });
     fs.writeFileSync(source, 'chant("hello");\n', 'utf8');
 
-    assert.equal(findBunkoRoot(source, {}), bunko);
+    assert.equal(await findBunkoRoot(source, {}), bunko);
   });
 
-  test('prefers MIO_BUNKO when it is a directory', () => {
+  test('prefers MIO_BUNKO when it is a directory', async () => {
     const configured = path.join(temporaryRoot, 'custom bunko');
     const source = path.join(temporaryRoot, 'src', 'main.mio');
     fs.mkdirSync(configured, { recursive: true });
@@ -41,17 +41,40 @@ suite('path helpers', () => {
     fs.writeFileSync(source, 'chant("hello");\n', 'utf8');
 
     assert.equal(
-      findBunkoRoot(source, { MIO_BUNKO: configured }),
+      await findBunkoRoot(source, { MIO_BUNKO: configured }),
       configured,
     );
   });
 
-  test('returns undefined when no bunko directory exists', () => {
+  test('returns undefined when no bunko directory exists', async () => {
     const source = path.join(temporaryRoot, 'src', 'main.mio');
     fs.mkdirSync(path.dirname(source), { recursive: true });
     fs.writeFileSync(source, 'chant("hello");\n', 'utf8');
 
-    assert.equal(findBunkoRoot(source, {}), undefined);
+    assert.equal(await findBunkoRoot(source, {}), undefined);
+  });
+
+  test('shares Bunko hits across files and checks again after the TTL', async () => {
+    const directory = path.join(temporaryRoot, 'src');
+    const inherited = path.join(temporaryRoot, 'bunko');
+    fs.mkdirSync(directory);
+    fs.mkdirSync(inherited);
+    const first = findBunkoRoot(path.join(directory, 'first.mio'), {});
+    const second = findBunkoRoot(path.join(directory, 'second.mio'), {});
+    assert.equal(second, first, 'concurrent requests must share one filesystem lookup');
+    assert.equal(await first, inherited);
+    const nearest = path.join(directory, 'bunko');
+    fs.mkdirSync(nearest);
+    for (let index = 0; index < 20; index++) {
+      assert.equal(findBunkoRoot(path.join(directory, `file${index}.mio`), {}), first);
+    }
+    const now = Date.now;
+    try {
+      Date.now = () => now() + 11_000;
+      assert.equal(await findBunkoRoot(path.join(directory, 'third.mio'), {}), nearest);
+    } finally {
+      Date.now = now;
+    }
   });
 
   test('keeps the default build output next to the source', () => {

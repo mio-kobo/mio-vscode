@@ -154,5 +154,12 @@ esac
                 release.check_unpublished(platform, "1.2.3")
 
 
+    def test_dev_and_prerelease_versions_blocked_from_publish(self):
+        for version in ["0.7.0-dev", "0.7.0-rc.1", "0.7.0+local"]:
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "not allowed to be published"):
+                release.check_stable(version)
+        release.check_stable("0.7.0")
+
+
 if __name__ == "__main__":
     unittest.main()

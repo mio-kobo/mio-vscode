@@ -17,6 +17,12 @@ async function editorCommand(command: string, args?: unknown): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, 40));
 }
 const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+async function expectDocumentText(document: vscode.TextDocument, expected: string): Promise<void> {
+  const deadline = Date.now() + 2_000;
+  while (document.getText() !== expected && Date.now() < deadline) { await delay(20); }
+  assert.equal(document.getText(), expected);
+}
+
 async function select(editor: vscode.TextEditor, selection: vscode.Selection): Promise<void> {
   if (editor.selection.isEqual(selection)) { return; }
   await new Promise<void>((resolve, reject) => {
@@ -83,9 +89,9 @@ suite('Native smart editing', () => {
       await editorCommand('jumpToNextSnippetPlaceholder');
       assert.equal(editor.document.offsetAt(editor.selection.active), expanded.length);
       await editorCommand('undo');
-      assert.equal(editor.document.getText(), name);
+      await expectDocumentText(editor.document, name);
       await editorCommand('redo');
-      assert.equal(editor.document.getText(), expanded);
+      await expectDocumentText(editor.document, expanded);
     });
   }
   test('provider preserves calls, identifiers, strings, comments and multiple cursors', async () => {
@@ -289,6 +295,27 @@ suite('Diagnostic response lifecycle', () => {
       fs.rmSync(directory, { recursive: true, force: true });
     }
   });
+  test('retains diagnostics while a split tab for the same document is open', async () => {
+    const editor = await open('kaku x = missing;');
+    const document = editor.document;
+    const push = new MioPushDiagnostics();
+    try {
+      await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preview: false });
+      await push.accept({ uri: document.uri.toString(), version: document.version, diagnostics: [] },
+        async () => [new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), 'split tab diagnostic')], () => true);
+      const tabs = vscode.window.tabGroups.all.flatMap(group => [...group.tabs]).filter(tab =>
+        tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === document.uri.toString());
+      assert.equal(tabs.length, 2);
+      await vscode.window.tabGroups.close(tabs[0]);
+      assert.ok(vscode.languages.getDiagnostics(document.uri).some(issue => issue.message === 'split tab diagnostic'));
+      await vscode.window.tabGroups.close(tabs[1]);
+      await delay(100);
+      assert.ok(vscode.languages.getDiagnostics(document.uri).every(issue => issue.message !== 'split tab diagnostic'));
+    } finally {
+      push.dispose();
+    }
+  });
+
   test('CLI fallback rejects a result from an edited unsaved buffer and ownership switches', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mio-stale-'));
     const file = path.join(directory, 'test.mio'); fs.writeFileSync(file, 'kaku x = missing;');
@@ -296,7 +323,7 @@ suite('Diagnostic response lifecycle', () => {
     const editor = await vscode.window.showTextDocument(document);
     const output = vscode.window.createOutputChannel('Mio stale test');
     const cli = new MioCliService();
-    cli.resolve = () => ({ kind: 'found', executable: process.execPath, source: 'configured' } as ReturnType<MioCliService['resolve']>);
+    cli.resolve = async () => ({ kind: 'found', executable: process.execPath, source: 'configured' });
     let finish!: (value: ProcessRunResult) => void;
     const runner = { run: () => new Promise<ProcessRunResult>(resolve => { finish = resolve; }) } as unknown as ProcessRunner;
     const manager = new MioDiagnosticManager({ output, runner, cli });
