@@ -1,7 +1,14 @@
 import * as vscode from 'vscode';
 import { t } from '../i18n';
+import { type AutoImportIndex, planYobuEdits, singleImportInsertEdit } from './autoImport';
 import { scan } from './context';
 import { missingTokenFix } from './quickFix';
+
+export const NOTIFY_IMPORT_CHANGES_COMMAND = 'mio.autoImport.notifyChanges';
+
+export interface MioCodeActionsOptions {
+  readonly getImportIndex?: () => AutoImportIndex;
+}
 
 export class MioCodeActions implements vscode.CodeActionProvider {
   static readonly providedCodeActionKinds = [
@@ -9,12 +16,25 @@ export class MioCodeActions implements vscode.CodeActionProvider {
     vscode.CodeActionKind.SourceOrganizeImports,
   ];
 
-  constructor(private readonly hasNativeOrganizeImports: () => boolean) {}
+  private readonly getImportIndex?: () => AutoImportIndex;
 
-  provideCodeActions(document: vscode.TextDocument, _range: vscode.Range, context: vscode.CodeActionContext): vscode.CodeAction[] {
+  constructor(
+    private readonly hasNativeOrganizeImports: () => boolean,
+    options: MioCodeActionsOptions = {},
+  ) {
+    this.getImportIndex = options.getImportIndex;
+  }
+
+  provideCodeActions(
+    document: vscode.TextDocument,
+    range: vscode.Range,
+    context: vscode.CodeActionContext,
+  ): vscode.CodeAction[] {
     const actions: vscode.CodeAction[] = [];
-    if ((!context.only || context.only.contains(vscode.CodeActionKind.QuickFix)) && context.diagnostics.length) {
-      const text = document.getText();
+    const wantQuickFix = !context.only || context.only.contains(vscode.CodeActionKind.QuickFix);
+    const text = wantQuickFix ? document.getText() : '';
+
+    if (wantQuickFix && context.diagnostics.length) {
       for (const diagnostic of context.diagnostics) {
         if (diagnostic.severity !== vscode.DiagnosticSeverity.Error ||
             !document.validateRange(diagnostic.range).isEqual(diagnostic.range)) { continue; }
@@ -34,14 +54,79 @@ export class MioCodeActions implements vscode.CodeActionProvider {
       }
     }
 
+    const config = vscode.workspace.getConfiguration('mio', document.uri);
+    const autoImportEnabled = config.get<boolean>('editing.autoImportYobu', true);
+    const pruneUnused = config.get<boolean>('editing.pruneUnusedImports', true);
+    const importIndex = this.getImportIndex?.();
+
+    // QuickFix：光标或诊断落在未导入模块引用上时，提供一键补全 yobu（含多候选歧义列表）
+    if (wantQuickFix && autoImportEnabled && importIndex) {
+      const plan = planYobuEdits(text, importIndex, { autoImport: false, pruneUnused: false });
+      const reqStart = document.offsetAt(range.start);
+      const reqEnd = document.offsetAt(range.end);
+      const seenCandidates = new Set<string>();
+      for (const item of plan.missing) {
+        const overlapsSelection = item.end >= reqStart && item.start <= reqEnd;
+        const overlappingDiag = context.diagnostics.find(diag => {
+          const dStart = document.offsetAt(diag.range.start);
+          const dEnd = document.offsetAt(diag.range.end);
+          return item.end >= dStart && item.start <= dEnd;
+        });
+        if (!overlapsSelection && !overlappingDiag) { continue; }
+        for (const candidate of item.candidates) {
+          if (seenCandidates.has(candidate)) { continue; }
+          const edit = singleImportInsertEdit(text, candidate);
+          if (!edit) { continue; }
+          seenCandidates.add(candidate);
+          const action = new vscode.CodeAction(
+            t('actions.addImport', { module: candidate }),
+            vscode.CodeActionKind.QuickFix,
+          );
+          if (overlappingDiag) { action.diagnostics = [overlappingDiag]; }
+          action.isPreferred = item.candidates.length === 1;
+          action.edit = new vscode.WorkspaceEdit();
+          action.edit.insert(document.uri, document.positionAt(edit.start), edit.newText);
+          actions.push(action);
+        }
+      }
+    }
+
+    // 尊重现有原生 LSP 边界：原生 LSP 支持 organizeImports 时不再重复产出。
     const organize = vscode.CodeActionKind.SourceOrganizeImports;
     if (context.only?.contains(organize) && !this.hasNativeOrganizeImports()) {
-      const edits = importEdits(document);
-      if (edits.length) {
-        const action = new vscode.CodeAction(t('actions.organizeImports'), organize);
-        action.edit = new vscode.WorkspaceEdit();
-        action.edit.set(document.uri, edits);
-        actions.push(action);
+      if (autoImportEnabled && importIndex) {
+        const plan = planYobuEdits(document.getText(), importIndex, {
+          autoImport: true,
+          pruneUnused,
+          pruneScope: 'kiso',
+        });
+        if (plan.edits.length) {
+          const action = new vscode.CodeAction(t('actions.organizeImports'), organize);
+          action.edit = new vscode.WorkspaceEdit();
+          action.edit.set(
+            document.uri,
+            plan.edits.map(edit => vscode.TextEdit.replace(
+              new vscode.Range(document.positionAt(edit.start), document.positionAt(edit.end)),
+              edit.newText,
+            )),
+          );
+          if (plan.added.length > 0 || plan.removed.length > 0) {
+            action.command = {
+              command: NOTIFY_IMPORT_CHANGES_COMMAND,
+              title: t('actions.organizeImports'),
+              arguments: [document.uri, plan.added.length, plan.removed.length],
+            };
+          }
+          actions.push(action);
+        }
+      } else {
+        const edits = importEdits(document);
+        if (edits.length) {
+          const action = new vscode.CodeAction(t('actions.organizeImports'), organize);
+          action.edit = new vscode.WorkspaceEdit();
+          action.edit.set(document.uri, edits);
+          actions.push(action);
+        }
       }
     }
     return actions;

@@ -1,6 +1,8 @@
 export const en = {
   'actions.insertToken': 'Insert {token}',
+  'actions.addImport': 'Add yobu "{module}";',
   'actions.organizeImports': 'Organize Imports',
+  'autoImport.statusTsundere': 'Hmph, fixed it for you: +{added} / -{removed} yobu',
   'commands.invalidOptions': 'Invalid Mio {command} options. Check the recording, target, or build settings.',
   'status.name': 'Mio CLI and Language Server',
   'status.starting': 'Mio: Starting…',

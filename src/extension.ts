@@ -4,7 +4,8 @@ import { initI18n, t } from './i18n';
 import { MioCompletionProvider } from './editor/completionProvider';
 import { MioSemicolonProvider } from './editor/semicolonProvider';
 import * as vscode from 'vscode';
-import { MioCodeActions } from './editor/codeActions';
+import { MioCodeActions, NOTIFY_IMPORT_CHANGES_COMMAND } from './editor/codeActions';
+import { diffImports } from './editor/autoImport';
 import { MioCliInstaller } from './commands/installCli';
 import { traceActions } from './commands/trace';
 import { newProject } from './commands/newProject';
@@ -124,7 +125,25 @@ export async function activate(
     vscode.commands.registerCommand('mio.newProject', guard(newProject)),
     vscode.commands.registerCommand('mio.showStatusMenu', guard(() => status.showMenu())),
     vscode.commands.registerCommand('mio.formatDocument', guard(() => runEditorCommand('editor.action.formatDocument'))),
-    vscode.commands.registerCommand('mio.organizeImports', guard(() => runEditorCommand('editor.action.organizeImports'))),
+    vscode.commands.registerCommand(NOTIFY_IMPORT_CHANGES_COMMAND, (uri: vscode.Uri | undefined, added: number, removed: number) => {
+      if (!vscode.workspace.getConfiguration('mio', uri).get<boolean>('tsundere', true)) { return; }
+      if (added > 0 || removed > 0) {
+        vscode.window.setStatusBarMessage(t('autoImport.statusTsundere', { added, removed }), 3500);
+      }
+    }),
+    vscode.commands.registerCommand('mio.organizeImports', guard(async () => {
+      const document = activeMio();
+      if (!document) { return; }
+      const before = document.getText();
+      await vscode.commands.executeCommand('editor.action.organizeImports');
+      // 兼容原生 LSP 接管 organizeImports 时的状态栏提示。
+      if (vscode.workspace.getConfiguration('mio', document.uri).get<boolean>('tsundere', true)) {
+        const diff = diffImports(before, document.getText());
+        if (diff.added > 0 || diff.removed > 0) {
+          vscode.window.setStatusBarMessage(t('autoImport.statusTsundere', diff), 3500);
+        }
+      }
+    })),
     vscode.commands.registerCommand('mio.checkFormatting', guard(async () => {
       const document = activeMio();
       if (document) { await formatter.check(document); }
@@ -167,7 +186,14 @@ export async function activate(
   const taskProvider = new MioTaskProvider(cli, runner);
   const taskRegistration = vscode.tasks.registerTaskProvider('mio', taskProvider);
   const editing = [vscode.languages.registerDocumentFormattingEditProvider(mioSelector, formatter),
-    vscode.languages.registerCodeActionsProvider(mioSelector, new MioCodeActions(() => languageClient.hasNativeOrganizeImports), MioCodeActions),
+    vscode.languages.registerCodeActionsProvider(
+      mioSelector,
+      new MioCodeActions(
+        () => languageClient.hasNativeOrganizeImports,
+        { getImportIndex: () => completion.imports.getAutoImportIndex() },
+      ),
+      MioCodeActions,
+    ),
     completion, vscode.languages.registerCompletionItemProvider(mioSelector, completion, '"', '/'),
     vscode.languages.registerOnTypeFormattingEditProvider(mioSelector, new MioSemicolonProvider(), '\n')];
   const changeListener = vscode.workspace.onDidChangeTextDocument(event => { if (event.contentChanges.length) { diagnostics.onDidChange(event.document); } });

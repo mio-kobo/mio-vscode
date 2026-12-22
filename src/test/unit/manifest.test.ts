@@ -211,8 +211,10 @@ suite('extension manifest', () => {
       'mio.completion.importPaths',
       'mio.diagnostics.enabled',
       'mio.diagnostics.onSave',
+      'mio.editing.autoImportYobu',
       'mio.editing.autoInsertParentheses',
       'mio.editing.autoInsertSemicolon',
+      'mio.editing.pruneUnusedImports',
       'mio.editing.smartSnippets',
       'mio.executablePath',
       'mio.format.enable',
@@ -223,6 +225,7 @@ suite('extension manifest', () => {
       'mio.outputDirectory',
       'mio.run.options',
       'mio.test.jobs',
+      'mio.tsundere',
     ]);
     assert.equal(
       (properties['mio.languageServer.enabled'] as { default?: boolean })
