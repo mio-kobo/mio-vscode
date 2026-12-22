@@ -371,6 +371,24 @@
           "scope": "resource",
           "description": "%mio.configuration.editing.autoInsertSemicolon.description%"
         },
+        "mio.editing.autoImportYobu": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "%mio.configuration.editing.autoImportYobu.description%"
+        },
+        "mio.editing.pruneUnusedImports": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "%mio.configuration.editing.pruneUnusedImports.description%"
+        },
+        "mio.tsundere": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "%mio.configuration.tsundere.description%"
+        },
         "mio.completion.importPaths": {
           "type": "boolean",
           "default": true,

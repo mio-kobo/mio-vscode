@@ -2,7 +2,9 @@ import type { MessageCatalog } from '../types';
 
 export const zhCn: MessageCatalog = {
   'actions.insertToken': '插入 {token}',
+  'actions.addImport': '添加 yobu "{module}";',
   'actions.organizeImports': '组织导入',
+  'autoImport.statusTsundere': '哼，顺手帮你整理好了：新增 {added} / 清理 {removed} 个 yobu',
   'commands.invalidOptions': 'Mio {command} 选项无效。请检查录制、目标或构建设置。',
   'status.name': 'Mio CLI 和语言服务器',
   'status.starting': 'Mio：正在启动…',

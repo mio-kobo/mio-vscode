@@ -2,7 +2,9 @@ import type { MessageCatalog } from '../types';
 
 export const ja: MessageCatalog = {
   'actions.insertToken': '{token} を挿入',
+  'actions.addImport': 'yobu "{module}"; を追加',
   'actions.organizeImports': 'インポートを整理',
+  'autoImport.statusTsundere': 'べ、別にあなたのためじゃないけど整理しといたわよ：+{added} / -{removed} yobu',
   'commands.invalidOptions': 'Mio {command} のオプションが無効です。記録、ターゲット、ビルド設定を確認してください。',
   'status.name': 'Mio CLI と言語サーバー',
   'status.starting': 'Mio: 起動中…',
